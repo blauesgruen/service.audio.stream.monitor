@@ -101,14 +101,14 @@
                 <control type="label">
                     <left>24</left><top>51</top><right>24</right><height>43</height>
                     <font>font20</font><textcolor>FFFFFFFF</textcolor>
-                    <label>$INFO[Window(Home).Property(RadioMonitor.Artist)]</label>
-                    <visible>!String.IsEmpty(Window(Home).Property(RadioMonitor.Artist))</visible>
+                    <label>$INFO[Window(Home).Property(RadioMonitor.ArtistDisplay)]</label>
+                    <visible>!String.IsEmpty(Window(Home).Property(RadioMonitor.ArtistDisplay))</visible>
                 </control>
                 <control type="label">
                     <left>24</left><top>51</top><right>24</right><height>43</height>
                     <font>font20</font><textcolor>FF9BA5AD</textcolor>
                     <label>Warte auf K&#xFC;nstler</label>
-                    <visible>String.IsEmpty(Window(Home).Property(RadioMonitor.Artist))</visible>
+                    <visible>String.IsEmpty(Window(Home).Property(RadioMonitor.ArtistDisplay))</visible>
                 </control>
                 <control type="label">
                     <left>24</left><top>98</top><right>24</right><height>52</height>
