@@ -178,6 +178,8 @@ class PropertyNames:
     ALBUM_DATE = 'RadioMonitor.AlbumDate'
     GENRE      = 'RadioMonitor.Genre'
     MBID       = 'RadioMonitor.ArtistMBID'
+    # Veraltet: nur fuer Artist Slideshow (liest RadioMonitor.MBID); spiegelt immer MBID.
+    MBID_LEGACY = 'RadioMonitor.MBID'
     FIRST_REL  = 'RadioMonitor.FirstRelease'
     STREAM_TTL = 'RadioMonitor.StreamTitle'
     API_NOW    = 'RadioMonitor.ApiNowPlaying'
@@ -284,3 +286,9 @@ SONG_HISTORY_CTRL_SUMMARY_LABEL = 130
 
 # Regex für numerische IDs (z.B. "123 - 456") – an mehreren Stellen verwendet
 NUMERIC_ID_PATTERN = re.compile(r'^\d+\s*-\s*\d+$')
+
+# "Interpret" sieht wie eine Domain aus (z.B. "o2online.de") -> Werbung, kein Song
+DOMAIN_ARTIST_PATTERN = re.compile(
+    r'^(?:www\.)?[\w-]+(?:\.[\w-]+)*\.(?:de|com|net|org|fm|at|ch|eu|info|io)$',
+    re.IGNORECASE,
+)

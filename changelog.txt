@@ -1,3 +1,8 @@
+v1.1.19 (2026-12-13)
+- Fix: Artist Slideshow bekommt wieder die MusicBrainz-ID: `RadioMonitor.MBID` (veraltet) spiegelt `RadioMonitor.ArtistMBID`.
+- Fix: Werbung wie "o2online.de - ..." (Interpret sieht wie Domain aus) wird als Nicht-Song verworfen.
+- Verbessert: Debug-Log zeigt RadioMonitor.ArtistDisplay und RadioMonitor.MBID.
+
 v1.1.18 (2026-11-24)
 - Fix: Dot vor Artist fehlte
 

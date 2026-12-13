@@ -46,7 +46,8 @@ from constants import (
     TRIGGER_MP_CHANGE as _TRIGGER_MP_CHANGE,
     TRIGGER_MP_INVALID as _TRIGGER_MP_INVALID,
     TRIGGER_ICY_STALE as _TRIGGER_ICY_STALE,
-    PropertyNames as _P, NUMERIC_ID_PATTERN as _NUMERIC_ID_RE
+    PropertyNames as _P, NUMERIC_ID_PATTERN as _NUMERIC_ID_RE,
+    DOMAIN_ARTIST_PATTERN as _DOMAIN_ARTIST_RE
 )
 from logger import log_debug, log_info, log_warning, log_error
 from api_client import APIClient
@@ -1695,7 +1696,7 @@ class RadioMonitor(xbmc.Monitor):
         WINDOW.clearProperty(_P.TITLE)
         WINDOW.clearProperty(_P.ALBUM)
         WINDOW.clearProperty(_P.ALBUM_DATE)
-        WINDOW.clearProperty(_P.MBID)
+        self._clear_mbid()
         WINDOW.clearProperty(_P.FIRST_REL)
         WINDOW.clearProperty(_P.BAND_FORM)
         WINDOW.clearProperty(_P.BAND_MEM)
@@ -1797,7 +1798,7 @@ class RadioMonitor(xbmc.Monitor):
         WINDOW.clearProperty(_P.ALBUM)
         WINDOW.clearProperty(_P.ALBUM_DATE)
         WINDOW.clearProperty(_P.GENRE)
-        WINDOW.clearProperty(_P.MBID)
+        self._clear_mbid()
         WINDOW.clearProperty(_P.FIRST_REL)
         WINDOW.clearProperty(_P.STREAM_TTL)
         WINDOW.clearProperty(_P.API_NOW)
@@ -2029,6 +2030,14 @@ class RadioMonitor(xbmc.Monitor):
         if value:
             text = f"{self._bullet_prefix}{value}" if key in self._BULLET_KEYS else str(value)
             WINDOW.setProperty(key, text)
+            if key == _P.MBID:
+                WINDOW.setProperty(_P.MBID_LEGACY, text)
+
+    @staticmethod
+    def _clear_mbid():
+        """Loescht ArtistMBID und die Legacy-Property RadioMonitor.MBID (Artist Slideshow) gemeinsam."""
+        WINDOW.clearProperty(_P.MBID)
+        WINDOW.clearProperty(_P.MBID_LEGACY)
     
     def is_real_logo(self, url):
         """Prüft ob es ein echtes Logo ist (keine Kodi-Fallbacks)"""
@@ -3715,6 +3724,9 @@ class RadioMonitor(xbmc.Monitor):
             return None, None
         if _NUMERIC_ID_RE.match(a) or _NUMERIC_ID_RE.match(t):
             return None, None
+        if _DOMAIN_ARTIST_RE.match(a):
+            log_debug(f"kein Song (Werbung): Interpret sieht wie Domain aus: '{a}'")
+            return None, None
         return a, t
 
     def _is_dot_sensitive_artist_conflict(self, source_artist, mb_artist):
@@ -4661,7 +4673,7 @@ class RadioMonitor(xbmc.Monitor):
                             if mbid:
                                 self.set_property_safe(_P.MBID, mbid)
                             else:
-                                WINDOW.clearProperty(_P.MBID)
+                                self._clear_mbid()
                             if first_release:
                                 self.set_property_safe(_P.FIRST_REL, first_release)
                             else:
@@ -4835,7 +4847,7 @@ class RadioMonitor(xbmc.Monitor):
                     if mbid:
                         self.set_property_safe(_P.MBID, mbid)
                     else:
-                        WINDOW.clearProperty(_P.MBID)
+                        self._clear_mbid()
                     if mb_first_release:
                         self.set_property_safe(_P.FIRST_REL, mb_first_release)
                     else:
@@ -5989,7 +6001,7 @@ class RadioMonitor(xbmc.Monitor):
                                 and current_qf_pair[1]
                             ):
                                 self.set_property_safe(_P.TITLE, current_qf_pair[1])
-                                WINDOW.clearProperty(_P.MBID)
+                                self._clear_mbid()
                                 self.set_property_safe(_P.ARTIST, current_qf_pair[0])
                                 self.set_property_safe(_P.ARTIST_DISPLAY, current_qf_pair[0])
                                 self._log_qf_diag('first_paint_qf', {
@@ -6106,7 +6118,7 @@ class RadioMonitor(xbmc.Monitor):
                                 WINDOW.clearProperty(_P.TITLE)
                                 WINDOW.clearProperty(_P.ALBUM)
                                 WINDOW.clearProperty(_P.ALBUM_DATE)
-                                WINDOW.clearProperty(_P.MBID)
+                                self._clear_mbid()
                                 WINDOW.clearProperty(_P.FIRST_REL)
                                 WINDOW.clearProperty(_P.BAND_FORM)
                                 WINDOW.clearProperty(_P.BAND_MEM)
@@ -6160,7 +6172,7 @@ class RadioMonitor(xbmc.Monitor):
                                 self.set_property_safe(_P.MBID, mbid)
                                 log_debug(f"MBID: {mbid}")
                             else:
-                                WINDOW.clearProperty(_P.MBID)
+                                self._clear_mbid()
                             if first_release:
                                 self.set_property_safe(_P.FIRST_REL, first_release)
                                 log_debug(f"FirstRelease: {first_release}")
@@ -6227,10 +6239,12 @@ class RadioMonitor(xbmc.Monitor):
                             log_debug(f"RadioMonitor.Playing = {WINDOW.getProperty(_P.PLAYING)}")
                             log_debug(f"RadioMonitor.Station = {WINDOW.getProperty(_P.STATION)}")
                             log_debug(f"RadioMonitor.Artist = {WINDOW.getProperty(_P.ARTIST)}")
+                            log_debug(f"RadioMonitor.ArtistDisplay = {WINDOW.getProperty(_P.ARTIST_DISPLAY)}")
                             log_debug(f"RadioMonitor.Title = {WINDOW.getProperty(_P.TITLE)}")
-                            log_debug(f"RadioMonitor.Album = {WINDOW.getProperty(_P.ALBUM)}")
+                            log_debug(f"RadioMonitor.Album ={WINDOW.getProperty(_P.ALBUM)}")
                             log_debug(f"RadioMonitor.AlbumDate = {WINDOW.getProperty(_P.ALBUM_DATE)}")
                             log_debug(f"RadioMonitor.ArtistMBID = {WINDOW.getProperty(_P.MBID)}")
+                            log_debug(f"RadioMonitor.MBID (legacy) = {WINDOW.getProperty(_P.MBID_LEGACY)}")
                             log_debug(f"RadioMonitor.FirstRelease = {WINDOW.getProperty(_P.FIRST_REL)}")
                             log_debug(f"RadioMonitor.BandFormed = {WINDOW.getProperty(_P.BAND_FORM)}")
                             log_debug(f"RadioMonitor.BandMembers = {WINDOW.getProperty(_P.BAND_MEM)}")
@@ -6531,7 +6545,7 @@ class RadioMonitor(xbmc.Monitor):
                         title = None
                         artist = None
                         album = None
-                        WINDOW.clearProperty(_P.MBID)
+                        self._clear_mbid()
                         WINDOW.clearProperty(_P.ALBUM)
                         WINDOW.clearProperty(_P.STATION)
                         self._apply_verified_source_hint(playing_file)

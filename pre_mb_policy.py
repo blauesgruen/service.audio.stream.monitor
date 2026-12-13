@@ -7,6 +7,7 @@ Shared checks that run before MB lookups.
 import re
 
 from constants import (
+    DOMAIN_ARTIST_PATTERN as _DOMAIN_ARTIST_RE,
     NUMERIC_ID_PATTERN as _NUMERIC_ID_RE,
     STATION_NAME_MATCH_MIN_LEN as _STATION_NAME_MATCH_MIN_LEN,
 )
@@ -19,6 +20,7 @@ NON_SONG_TEXT_KEYWORDS = (
     "verkehr",
     "studio",
     "nachrichten",
+    "verbraucherinformation",
 )
 PHONE_BLOCK_PATTERN = re.compile(r"\b(?:0\d{2,4}[\s\-]?\d{2,}[\s\-]?\d{1,})\b")
 NUMERIC_PAIR_PART_PATTERN = re.compile(r"^\d{3,}$")
@@ -93,6 +95,9 @@ def normalize_candidate_pair(artist, title, invalid_values=()):
     if NUMERIC_PAIR_PART_PATTERN.match(a) and NUMERIC_PAIR_PART_PATTERN.match(t):
         return "", ""
     if _NUMERIC_ID_RE.match(a) or _NUMERIC_ID_RE.match(t):
+        return "", ""
+    if _DOMAIN_ARTIST_RE.match(a):
+        # Werbung/Hinweis ("o2online.de - ..."): kein Song
         return "", ""
     return a, t
 

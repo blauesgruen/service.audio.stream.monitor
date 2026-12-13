@@ -79,6 +79,7 @@ Das Service-Addon setzt folgende Properties, die in der Kodi-Skin verwendet werd
 | `RadioMonitor.Title`            | Aktueller Song-Titel | "Bohemian Rhapsody" |
 | `RadioMonitor.ArtistDisplay`    | Aktueller Interpret – mit konfiguriertem Bullet-Präfix (für Skin-Anzeige) | "• Queen" |
 | `RadioMonitor.ArtistMBID`       | MusicBrainz Artist-ID | "0383dadf-2a4e-4d10-a46a-e9e041da8eb3" |
+| `RadioMonitor.MBID`             | veraltet, nur für Artist Slideshow: immer identisch mit `ArtistMBID` (gleiche Setz-/Leer-Regeln) | "0383dadf-2a4e-4d10-a46a-e9e041da8eb3" |
 | `RadioMonitor.Album`            | Album (via MusicBrainz) | "A Night at the Opera" |
 | `RadioMonitor.AlbumDate`        | Erscheinungsjahr des Albums | "1975" |
 | `RadioMonitor.FirstRelease`     | Jahr der Erstveröffentlichung des Songs | "1975" |

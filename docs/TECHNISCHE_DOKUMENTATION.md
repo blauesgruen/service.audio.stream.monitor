@@ -394,7 +394,7 @@ Die Property-Reihenfolge ist absichtlich.
 
 Wichtig:
 - `RadioMonitor.Artist` wirkt als Trigger fuer Artist Slideshow
-- deshalb muss `RadioMonitor.ArtistMBID` vorher gesetzt sein
+- deshalb muss `RadioMonitor.ArtistMBID` vorher gesetzt sein (zusammen mit der Legacy-Property `RadioMonitor.MBID`, die Artist Slideshow 4.x liest; `_clear_mbid()` loescht beide)
 - initial bei Streamstart wird Artist bewusst noch nicht gesetzt
 
 Typische Setz-Reihenfolge im Metadatenpfad:
