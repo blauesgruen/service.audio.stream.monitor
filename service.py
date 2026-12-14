@@ -308,6 +308,7 @@ class RadioMonitor(xbmc.Monitor):
         self._last_station_profile_observe_ts = 0.0
         self._last_verified_source_write = ('', '', '', 0.0)
         self._qf_enabled = False
+        self._qf_requested = False  # Einstellung an (unabhaengig davon, ob ASM-QF installiert ist)
         self._pvr_qf_enabled = True
         self._last_qf_install_request_ts = 0.0
         self._last_qf_result = ''
@@ -1893,7 +1894,7 @@ class RadioMonitor(xbmc.Monitor):
             return False
 
     def _ensure_qf_addon_installed(self):
-        if not self._qf_enabled:
+        if not self._qf_requested:
             return
         if self._has_addon(self.QF_SERVICE_ADDON_ID):
             return
@@ -2022,7 +2023,11 @@ class RadioMonitor(xbmc.Monitor):
         _notifier.configure(
             show_notifications=(addon.getSetting('show_notifications') or 'true').lower() != 'false'
         )
-        self._qf_enabled = (addon.getSetting('qf_enabled') or 'false').lower() == 'true'
+        self._qf_requested = (addon.getSetting('qf_enabled') or 'false').lower() == 'true'
+        # QF nur nutzen, wenn ASM-QF tatsaechlich verfuegbar ist; sonst ICY + MusicBrainz.
+        self._qf_enabled = bool(self._qf_requested and self._has_addon(self.QF_SERVICE_ADDON_ID))
+        if self._qf_requested and not self._qf_enabled:
+            log_debug("QF-Addon nicht verfügbar - QF aus")
         self._pvr_qf_enabled = (addon.getSetting('pvr_qf_enabled') or 'true').lower() != 'false'
         self._sync_qf_enabled_property()
         if not self._persist_data:
@@ -2037,17 +2042,49 @@ class RadioMonitor(xbmc.Monitor):
     def _normalize_display_text(self, value, collapse_whitespace=True):
         return _normalize_text(value, collapse_whitespace=collapse_whitespace)
 
-    def set_property_safe(self, key, value):
-        """Setzt eine Window-Property nur wenn der Wert nicht leer ist."""
+    def set_property_safe(self, key, value, only_if_changed=False):
+        """Setzt eine Window-Property nur wenn der Wert nicht leer ist.
+
+        only_if_changed: schreibt nur bei geaendertem Text (gegen Flackern/Mehrfach-Trigger).
+        """
         if key == _P.STATION:
             value = self._sanitize_station_text(value)
         elif key in _DISPLAY_TEXT_KEYS:
             value = self._normalize_display_text(value)
         if value:
             text = f"{self._bullet_prefix}{value}" if key in self._BULLET_KEYS else str(value)
+            if only_if_changed and (WINDOW.getProperty(key) or '') == text:
+                if key == _P.MBID and (WINDOW.getProperty(_P.MBID_LEGACY) or '') != text:
+                    WINDOW.setProperty(_P.MBID_LEGACY, text)
+                return
             WINDOW.setProperty(key, text)
             if key == _P.MBID:
                 WINDOW.setProperty(_P.MBID_LEGACY, text)
+
+    def set_artist_trigger(self, artist, mbid):
+        """
+        Veroeffentlicht den Interpreten. Artist Slideshow liest RadioMonitor.Artist als
+        Trigger und direkt danach die MBID; der Trigger darf daher nur mit MBID feuern.
+
+        - ArtistDisplay: immer (Anzeige), nur bei Aenderung.
+        - mbid vorhanden: erst ArtistMBID (+ Legacy), dann Artist (nur bei Aenderung).
+        - mbid leer: Artist und MBID bleiben unveraendert (kein Loeschen, kein neuer Trigger).
+        Rueckgabe: True, wenn RadioMonitor.Artist neu geschrieben wurde.
+        """
+        artist = self._normalize_display_text(artist)
+        if not artist:
+            return False
+        self.set_property_safe(_P.ARTIST_DISPLAY, artist, only_if_changed=True)
+        mbid = str(mbid or '').strip()
+        if not mbid:
+            log_debug(f"Artist-Trigger zurückgehalten (keine MBID): '{artist}'")
+            return False
+        self.set_property_safe(_P.MBID, mbid, only_if_changed=True)
+        if (WINDOW.getProperty(_P.ARTIST) or '') == artist:
+            return False
+        self.set_property_safe(_P.ARTIST, artist)
+        log_debug(f"Artist-Trigger gesetzt: '{artist}' (MBID={mbid})")
+        return True
 
     @staticmethod
     def _clear_mbid():
@@ -3240,7 +3277,7 @@ class RadioMonitor(xbmc.Monitor):
             # liest direkt nach Artist die MBID. Artist wird erst nach der
             # MB-Aufloesung geschrieben, nachdem MBID/MBID_LEGACY gesetzt sind.
             if self._qf_enabled:
-                self.set_property_safe(_P.ARTIST_DISPLAY, artist)
+                self.set_artist_trigger(artist, '')
                 self.set_property_safe(_P.TITLE, title)
 
     def _capture_stream_url_raw(self, stream_url):
@@ -4679,17 +4716,12 @@ class RadioMonitor(xbmc.Monitor):
                                 self.set_property_safe(_P.ALBUM_DATE, album_date)
                             else:
                                 WINDOW.clearProperty(_P.ALBUM_DATE)
-                            if mbid:
-                                self.set_property_safe(_P.MBID, mbid)
-                            else:
-                                self._clear_mbid()
                             if first_release:
                                 self.set_property_safe(_P.FIRST_REL, first_release)
                             else:
                                 WINDOW.clearProperty(_P.FIRST_REL)
-                            # Artist-Trigger zuerst setzen, dann Artist-Info nachziehen.
-                            self.set_property_safe(_P.ARTIST, display_artist)
-                            self.set_property_safe(_P.ARTIST_DISPLAY, display_artist)
+                            # MBID vor Artist; ohne MBID wird der Trigger zurueckgehalten.
+                            self.set_artist_trigger(display_artist, mbid)
                             log_info(f"API Update: {display_artist} - {display_title}")
                             if mbid and display_artist:
                                 time.sleep(1)  # MusicBrainz Rate-Limit einhalten
@@ -4853,17 +4885,13 @@ class RadioMonitor(xbmc.Monitor):
                         self.set_property_safe(_P.ALBUM_DATE, mb_album_date)
                     else:
                         WINDOW.clearProperty(_P.ALBUM_DATE)
-                    if mbid:
-                        self.set_property_safe(_P.MBID, mbid)
-                    else:
-                        self._clear_mbid()
                     if mb_first_release:
                         self.set_property_safe(_P.FIRST_REL, mb_first_release)
                     else:
                         WINDOW.clearProperty(_P.FIRST_REL)
                     if artist:
-                        self.set_property_safe(_P.ARTIST, artist)
-                        self.set_property_safe(_P.ARTIST_DISPLAY, artist)
+                        # MBID vor Artist; ohne MBID wird der Trigger zurueckgehalten.
+                        self.set_artist_trigger(artist, mbid)
                         log_info(f"MusicPlayer-Fallback gesetzt: Artist='{artist}', Title='{title}', MBID='{mbid}'")
                     else:
                         WINDOW.clearProperty(_P.ARTIST)
@@ -6004,7 +6032,7 @@ class RadioMonitor(xbmc.Monitor):
                                 # Nur Anzeige frueh setzen. Artist (AS-Trigger) folgt erst nach
                                 # der MB-Aufloesung, damit MBID vor Artist gesetzt ist.
                                 self.set_property_safe(_P.TITLE, current_qf_pair[1])
-                                self.set_property_safe(_P.ARTIST_DISPLAY, current_qf_pair[0])
+                                self.set_artist_trigger(current_qf_pair[0], '')
                                 self._log_qf_diag('first_paint_qf', {
                                     'trigger_reason': trigger_reason,
                                     'artist': current_qf_pair[0],
@@ -6169,19 +6197,14 @@ class RadioMonitor(xbmc.Monitor):
                                 log_debug(f"AlbumDate: {album_date}")
                             else:
                                 WINDOW.clearProperty(_P.ALBUM_DATE)
-                            if mbid:
-                                self.set_property_safe(_P.MBID, mbid)
-                                log_debug(f"MBID: {mbid}")
-                            else:
-                                self._clear_mbid()
                             if first_release:
                                 self.set_property_safe(_P.FIRST_REL, first_release)
                                 log_debug(f"FirstRelease: {first_release}")
                             else:
                                 WINDOW.clearProperty(_P.FIRST_REL)
                             if artist:
-                                self.set_property_safe(_P.ARTIST, artist)
-                                self.set_property_safe(_P.ARTIST_DISPLAY, artist)
+                                # MBID vor Artist; ohne MBID wird der Trigger zurueckgehalten.
+                                self.set_artist_trigger(artist, mbid)
                                 log_debug(f"Artist: {artist}")
                             else:
                                 WINDOW.clearProperty(_P.ARTIST)

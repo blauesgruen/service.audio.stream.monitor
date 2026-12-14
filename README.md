@@ -56,7 +56,8 @@ Ergaenzung zum Scope:
 - ✅ Stabile QF-Request-Station pro Stream-Session: erste valide Station wird als Anchor gehalten; spaeterer Name-Drift wird fuer QF-Requests blockiert bis zum echten Streamwechsel
 - ✅ Verbindlicher ASM↔ASM-QF Laufzeitvertrag: jede `RadioMonitor.QF.Request.Id` wird mit genau einer terminalen Response abgeschlossen (`hit`/`no_hit`/`resolve_error`/`error`/`timeout`/`superseded`/`cancelled`)
 - ✅ Supersede ohne Response ist unzulaessig: auch ueberholte Requests muessen als `superseded` oder `cancelled` beantwortet werden, damit ASM nicht bis `QF_NO_RESPONSE_FALLBACK_S` im no-response-Wartefenster bleibt
-- ✅ QF-Prefill setzt frueh nur `RadioMonitor.ArtistDisplay` und `Title`; `RadioMonitor.Artist` folgt erst nach der MusicBrainz-Aufloesung, damit Artist Slideshow die MBID zusammen mit dem Artist liest
+- ✅ `RadioMonitor.Artist` (Artist-Slideshow-Trigger) wird nur gesetzt, wenn die MusicBrainz-ID bereits vorliegt; Anzeige-Properties (`ArtistDisplay`, `Title`, ...) werden unabhaengig davon sofort gesetzt. Ohne MBID bleibt das Artist-Slideshow-Bild beim letzten Interpreten
+- ✅ ASM-QF-Einstellung nur sichtbar/aktiv, wenn das Addon `service.audio.stream.monitor.qf` verfuegbar ist
 - ✅ QF-Rohdaten werden im QF-Pfad fuer Trigger/Songwechsel 1:1 genutzt (keine pre_mb-Sanitizer vor dem MB-Postcheck)
 - ✅ QF-Paarwechsel im aktiven QF-Lock wird robust erkannt; als Trigger-Anker dient bei kurzen Poll-Races auch das zuletzt gelatchte frische Hit-Paar
 - ✅ `RadioMonitor.SourceDetail` bleibt im QF-ICY-Pfad nachvollziehbar (`asm-qf_icy`, bei MB-Swap `asm-qf_icy_swapped`)

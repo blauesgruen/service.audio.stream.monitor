@@ -1,3 +1,7 @@
+v1.1.21 (2026-12-14)
+- Fix: RadioMonitor.Artist (Artist-Slideshow-Trigger) wird nur noch gesetzt, wenn die MBID schon vorliegt (set_artist_trigger). Ohne MBID bleiben Artist und MBID unveraendert, Anzeige-Properties werden weiter sofort gesetzt.
+- Fix: ASM-QF wird nur genutzt, wenn das QF-Addon verfuegbar ist; die Einstellung ist ohne QF-Addon ausgeblendet.
+
 v1.1.20 (2026-12-14)
 - Fix: Artist Slideshow liest MBID und Artist zusammen: QF-Prefill/First-Paint setzen nur noch ArtistDisplay und Title; RadioMonitor.Artist folgt erst nach der MusicBrainz-Aufloesung, nachdem die MBID gesetzt ist.
 - Neu: Zentrale Meldungen (notifier.py): Kodi-Hinweise bei dauerhaftem MusicBrainz-Ausfall (nach 5 fehlgeschlagenen Anfragen in Folge), fehlendem ASM-QF-Addon, unbenutzbarer Songdatenbank und einmalig nach einem Update; gedrosselt (max. 1x/Stunde je Meldung) und per Einstellung "Hinweise einblenden" abschaltbar (Konfigurationsfehler werden immer gezeigt).

@@ -226,7 +226,7 @@ Im Loop:
 - **ICY-Confirm (required=1):** Der Haupt-Loop laeuft bei ICY-Quellen nur wenn `meta_length>0` (neuer ICY-Block kommt). Multi-Poll-Confirm (required=2) wuerde strukturell nie feuern, weil der Loop bis zum naechsten ICY-Block nicht mehr ausgefuehrt wird. Deshalb gilt fuer ICY-Familie: `required=1` – ein einziger Poll reicht zur Bestaetigung.
 
 7. ASM-QF Prefill / Skin-Kompatibilitaet
-- `_sync_qf_result_property()` setzt bei QF-`hit` nur `RadioMonitor.ArtistDisplay` und `Title`; `RadioMonitor.Artist` wird erst nach der MB-Aufloesung (MBID vorher gesetzt) geschrieben.
+- `_sync_qf_result_property()` setzt bei QF-`hit` nur `RadioMonitor.ArtistDisplay` und `Title`; `RadioMonitor.Artist` wird erst nach der MB-Aufloesung und nur mit MBID (MBID vorher gesetzt) geschrieben (`set_artist_trigger`).
 - Hintergrund: einige Skins rendern `ArtistDisplay` statt `Artist`. `Artist` ist der Artist-Slideshow-Trigger und liest danach sofort die MBID, daher darf er nicht im Prefill stehen.
 - Fresh-Hit-Latch: bei frischem QF-`hit` wird `_last_qf_fresh_hit_pair` gesetzt; wenn im Folgetakt kein frischer Kontext sichtbar ist, dient dieser Latch als kurzfristiger Trigger-Anker fuer `TRIGGER_QF_CHANGE`.
 - Der Prefill bleibt bewusst roh/schnell; die spaetere MB-Korrektur (inkl. moeglichem Swap) erfolgt nachgelagert im `parse_stream_title()`-Pfad.
