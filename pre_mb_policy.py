@@ -84,22 +84,65 @@ def is_obvious_non_song_text(text, extra_keywords=()):
     return bool(PHONE_BLOCK_PATTERN.search(value))
 
 
-def normalize_candidate_pair(artist, title, invalid_values=()):
+def _normalize_candidate_pair_with_reason(artist, title, invalid_values=()):
+    """Wie normalize_candidate_pair, liefert zusaetzlich den Verwerfungsgrund ('' = ok)."""
     a = str(artist or "").strip()
     t = str(title or "").strip()
     if not a or not t:
-        return "", ""
+        return ("", ""), "incomplete_pair"
     invalid = set(str(v) for v in list(invalid_values or []))
-    if a in invalid or t in invalid:
-        return "", ""
+    if a in invalid:
+        return ("", ""), f"invalid_value:artist='{a}'"
+    if t in invalid:
+        return ("", ""), f"invalid_value:title='{t}'"
     if NUMERIC_PAIR_PART_PATTERN.match(a) and NUMERIC_PAIR_PART_PATTERN.match(t):
-        return "", ""
+        return ("", ""), "numeric_pair"
     if _NUMERIC_ID_RE.match(a) or _NUMERIC_ID_RE.match(t):
-        return "", ""
+        return ("", ""), "numeric_id"
     if _DOMAIN_ARTIST_RE.match(a):
         # Werbung/Hinweis ("o2online.de - ..."): kein Song
-        return "", ""
-    return a, t
+        return ("", ""), "domain_artist"
+    return (a, t), ""
+
+
+def normalize_candidate_pair(artist, title, invalid_values=()):
+    return _normalize_candidate_pair_with_reason(artist, title, invalid_values)[0]
+
+
+def _generic_match_detail(pair, station_name="", extra_keywords=()):
+    """Benennt, was ein Paar generisch macht (Sendername bzw. getroffenes Keyword)."""
+    a_l = str(pair[0] or "").strip().lower()
+    t_l = str(pair[1] or "").strip().lower()
+    texts = (a_l, t_l, f"{a_l} - {t_l}")
+    station_l = str(station_name or "").strip().lower()
+    if station_l and any(station_l in text for text in texts):
+        return f"generic_station_name:'{station_l}'"
+    for token in list(extra_keywords or []):
+        if token and any(token in text for text in texts):
+            return f"generic_keyword:'{token}'"
+    return "generic"
+
+
+def _station_match_detail(pair, station_hints, min_len=_STATION_NAME_MATCH_MIN_LEN):
+    pair_text = normalize_station_compare_text(f"{pair[0]} {pair[1]}")
+    for station_hint in list(station_hints or []):
+        hint = str(station_hint or "").strip().lower()
+        if len(hint) >= int(min_len) and hint in pair_text:
+            return f"station_match:'{hint}'"
+    return "station_match"
+
+
+def _obvious_text_detail(text, extra_keywords=()):
+    value = str(text or "").strip().lower()
+    all_tokens = list(NON_SONG_TEXT_KEYWORDS) + [
+        str(t or "").strip().lower() for t in list(extra_keywords or [])
+    ]
+    for token in all_tokens:
+        if token and token in value:
+            return f"obvious_text:'{token}'"
+    if PHONE_BLOCK_PATTERN.search(value):
+        return "obvious_text:phone_number"
+    return "obvious_text"
 
 
 def looks_like_numeric_id_pair(pair):
@@ -108,6 +151,46 @@ def looks_like_numeric_id_pair(pair):
     left = str(pair[0] or "").strip()
     right = str(pair[1] or "").strip()
     return bool(NUMERIC_PAIR_PART_PATTERN.match(left) and NUMERIC_PAIR_PART_PATTERN.match(right))
+
+
+def sanitize_pair_for_pre_mb_with_reason(
+    pair,
+    station_name="",
+    invalid_values=(),
+    extra_keywords=(),
+    station_hints=(),
+    station_match_min_len=_STATION_NAME_MATCH_MIN_LEN,
+    reject_generic=True,
+    reject_station_match=False,
+    reject_obvious_text=False,
+):
+    """
+    Zentrale Pre-MB-Pruefung. Liefert (pair, reason):
+    pair = bereinigtes Paar oder ('', ''), reason = '' bei Erfolg, sonst der
+    verwerfende Filter (z. B. "generic_keyword:'werbung'", "station_match:'mango'").
+    """
+    if not pair:
+        return ("", ""), "incomplete_pair"
+    normalized, reason = _normalize_candidate_pair_with_reason(
+        pair[0], pair[1], invalid_values=invalid_values
+    )
+    if reason:
+        return ("", ""), reason
+
+    if looks_like_numeric_id_pair(normalized):
+        return ("", ""), "numeric_pair"
+    if reject_generic and _is_generic_song_pair(normalized, station_name, extra_keywords):
+        return ("", ""), _generic_match_detail(normalized, station_name, extra_keywords)
+    if reject_station_match and is_station_name_match_pair(
+        normalized,
+        station_hints=station_hints,
+        min_len=station_match_min_len,
+    ):
+        return ("", ""), _station_match_detail(normalized, station_hints, station_match_min_len)
+    pair_text = f"{normalized[0]} - {normalized[1]}"
+    if reject_obvious_text and is_obvious_non_song_text(pair_text, extra_keywords=extra_keywords):
+        return ("", ""), _obvious_text_detail(pair_text, extra_keywords)
+    return normalized, ""
 
 
 def sanitize_pair_for_pre_mb(
@@ -121,28 +204,17 @@ def sanitize_pair_for_pre_mb(
     reject_station_match=False,
     reject_obvious_text=False,
 ):
-    if not pair:
-        return "", ""
-    normalized = normalize_candidate_pair(pair[0], pair[1], invalid_values=invalid_values)
-    if not normalized[0] or not normalized[1]:
-        return "", ""
-
-    if looks_like_numeric_id_pair(normalized):
-        return "", ""
-    if reject_generic and _is_generic_song_pair(normalized, station_name, extra_keywords):
-        return "", ""
-    if reject_station_match and is_station_name_match_pair(
-        normalized,
-        station_hints=station_hints,
-        min_len=station_match_min_len,
-    ):
-        return "", ""
-    if reject_obvious_text and is_obvious_non_song_text(
-        f"{normalized[0]} - {normalized[1]}",
+    return sanitize_pair_for_pre_mb_with_reason(
+        pair,
+        station_name=station_name,
+        invalid_values=invalid_values,
         extra_keywords=extra_keywords,
-    ):
-        return "", ""
-    return normalized
+        station_hints=station_hints,
+        station_match_min_len=station_match_min_len,
+        reject_generic=reject_generic,
+        reject_station_match=reject_station_match,
+        reject_obvious_text=reject_obvious_text,
+    )[0]
 
 
 def is_pre_mb_plausible_pair(

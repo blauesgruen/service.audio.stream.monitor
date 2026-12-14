@@ -83,6 +83,10 @@ MB_WORK_CONTEXT_MAX_SECONDS = 3.0
 MB_WORK_CONTEXT_MAX_PAGES = 1
 MB_WORK_CONTEXT_MAX_DETAIL_LOOKUPS = 2
 MB_WORK_CONTEXT_RATE_LIMIT_S = 1.0
+# Mindestabstand zwischen zwei MusicBrainz-Requests (MB-Limit ~1/s pro IP), zentral im APIClient
+MB_MIN_REQUEST_INTERVAL_S = 1.1
+# Verzoegerte MB-Wiederholung im laufenden Song nach 503/429/Timeout (Sekunden nach dem Fehlschlag)
+MB_RETRY_DELAYS_S = (15.0, 30.0)
 
 # Song-Timeout: Wie lange Properties nach dem letzten Titelwechsel behalten werden.
 # Wenn MB eine Songlaenge liefert, wird SONG_TIMEOUT_EARLY_CLEAR_S abgezogen.

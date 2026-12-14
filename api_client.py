@@ -5,6 +5,7 @@ Unterstützt persistente Sessions, Exponential-Backoff und automatische Retries.
 """
 import time
 import random
+import threading
 import requests
 from typing import Optional, Dict, Any
 from logger import log_warning
@@ -35,16 +36,38 @@ class APIClient:
     - Konfigurierbares Retry-Verhalten
     """
 
-    def __init__(self, headers: Optional[Dict[str, str]] = None, retry_count: int = 3):
+    def __init__(
+        self,
+        headers: Optional[Dict[str, str]] = None,
+        retry_count: int = 3,
+        min_interval_s: float = 0.0,
+    ):
         """
         Args:
             headers: Standard-Headers für alle Requests
             retry_count: Anzahl der Versuche bei Fehlern (Standard: 3)
+            min_interval_s: Mindestabstand zwischen zwei Requests dieses Clients
+                (threadsicher, gilt auch fuer Retries; 0 = keine Drosselung)
         """
         self.session = requests.Session()
         if headers:
             self.session.headers.update(headers)
         self.retry_count = retry_count
+        self.min_interval_s = max(0.0, float(min_interval_s or 0.0))
+        self._rate_lock = threading.Lock()
+        self._next_request_ts = 0.0
+
+    def _wait_for_rate_limit(self):
+        """Haelt den Mindestabstand zwischen Requests ein (alle Threads dieses Clients)."""
+        if self.min_interval_s <= 0:
+            return
+        with self._rate_lock:
+            now = time.monotonic()
+            wait = self._next_request_ts - now
+            start = now + max(0.0, wait)
+            self._next_request_ts = start + self.min_interval_s
+        if wait > 0:
+            time.sleep(wait)
 
     def get(
         self,
@@ -71,6 +94,7 @@ class APIClient:
 
         for attempt in range(self.retry_count):
             try:
+                self._wait_for_rate_limit()
                 response = self.session.get(url, params=params, timeout=timeout, **request_kwargs)
                 response.raise_for_status()
                 return response

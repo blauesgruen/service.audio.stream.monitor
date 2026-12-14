@@ -13,6 +13,7 @@ from constants import (
     MB_WORK_CONTEXT_ENABLED, MB_WORK_CONTEXT_MAX_SECONDS,
     MB_WORK_CONTEXT_MAX_PAGES, MB_WORK_CONTEXT_MAX_DETAIL_LOOKUPS,
     MB_WORK_CONTEXT_RATE_LIMIT_S,
+    MB_MIN_REQUEST_INTERVAL_S,
 )
 from api_client import APIClient, classify_http_error
 from cache import MusicBrainzCache
@@ -23,7 +24,9 @@ from metadata import clean_title_part as _clean_title_part, get_artist_variants 
 
 # --- Module-Level Singletons ---
 
-_mb_client = APIClient(headers=MUSICBRAINZ_HEADERS, retry_count=3)
+# MusicBrainz erlaubt im Mittel ~1 Request/s pro IP: zentral im Client gedrosselt
+# (gilt fuer alle Threads und auch fuer Retries).
+_mb_client = APIClient(headers=MUSICBRAINZ_HEADERS, retry_count=3, min_interval_s=MB_MIN_REQUEST_INTERVAL_S)
 _mb_cache = MusicBrainzCache(ttl=MB_SONG_CACHE_TTL)
 _artist_info_cache = {}       # Artist-Info Cache (in-memory, kein TTL)
 _ARTIST_INFO_CACHE_MAX = 200  # maximale Eintraege; aelteste werden bei Ueberschreitung entfernt

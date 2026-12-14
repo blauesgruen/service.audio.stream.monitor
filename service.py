@@ -38,6 +38,7 @@ from constants import (
     MB_WINNER_MIN_SCORE as _MB_WINNER_MIN_SCORE,
     MB_WINNER_MIN_COMBINED as _MB_WINNER_MIN_COMBINED,
     MB_LABEL_CORRECTION_MIN_SIM as _MB_LABEL_CORRECTION_MIN_SIM,
+    MB_RETRY_DELAYS_S as _MB_RETRY_DELAYS_S,
     MP_TRUST_MAX_MISMATCHES as _MP_TRUST_MAX_MISMATCHES,
     MP_DECISION_ENABLED as _MP_DECISION_ENABLED,
     TRIGGER_TITLE_CHANGE as _TRIGGER_TITLE_CHANGE,
@@ -97,8 +98,7 @@ from pre_mb_policy import (
     build_station_hints as _build_station_hints,
     is_station_name_match_pair as _is_station_name_match_pair,
     is_obvious_non_song_text as _pre_mb_is_obvious_non_song_text,
-    sanitize_pair_for_pre_mb as _sanitize_pair_for_pre_mb,
-    is_pre_mb_plausible_pair as _is_pre_mb_plausible_pair,
+    sanitize_pair_for_pre_mb_with_reason as _sanitize_pair_for_pre_mb_with_reason,
 )
 
 
@@ -309,6 +309,9 @@ class RadioMonitor(xbmc.Monitor):
         self._last_verified_source_write = ('', '', '', 0.0)
         self._qf_enabled = False
         self._qf_requested = False  # Einstellung an (unabhaengig davon, ob ASM-QF installiert ist)
+        self._current_song_pair = ('', '')  # zuletzt veroeffentlichter Song (Artist, Title)
+        self._mb_retry_key = ('', '')  # Song, fuer den bereits ein MB-Retry laeuft
+        self._last_pre_mb_reject_log = None  # Dedupe fuer "Pre-MB verworfen"-Diagnose
         self._pvr_qf_enabled = True
         self._last_qf_install_request_ts = 0.0
         self._last_qf_result = ''
@@ -996,7 +999,12 @@ class RadioMonitor(xbmc.Monitor):
         kw = self._get_station_generic_keywords(station_name)
         return _filter_non_generic_song_pairs(pairs, station_name, kw)
 
-    def _sanitize_pre_mb_pair(self, pair, station_name='', source='', reject_obvious_text=False):
+    def _pre_mb_check(self, pair, station_name='', source='', reject_obvious_text=False):
+        """
+        Zentrale Pre-MB-Pruefung fuer alle Quellen. Liefert das bereinigte Paar
+        bzw. ('', ''). Verwirft sie ein vollstaendiges Paar, wird der Filter
+        geloggt ("Pre-MB verworfen ... grund=..."), je Paar/Quelle/Grund nur einmal.
+        """
         effective_station = str(station_name or WINDOW.getProperty(_P.STATION) or '').strip()
         invalid_values = INVALID_METADATA_VALUES + ['', effective_station]
         source_name = str(source or '').strip().lower()
@@ -1007,7 +1015,7 @@ class RadioMonitor(xbmc.Monitor):
             or source_name in ('stream', '')
         )
         kw = self._get_station_generic_keywords(effective_station)
-        return _sanitize_pair_for_pre_mb(
+        sanitized, reason = _sanitize_pair_for_pre_mb_with_reason(
             pair,
             station_name=effective_station,
             invalid_values=invalid_values,
@@ -1018,29 +1026,37 @@ class RadioMonitor(xbmc.Monitor):
             reject_station_match=reject_station_match,
             reject_obvious_text=bool(reject_obvious_text),
         )
+        if reason and reason != 'incomplete_pair':
+            raw_pair = (
+                str((pair or ('', ''))[0] or '').strip(),
+                str((pair or ('', ''))[1] or '').strip(),
+            )
+            log_key = (source_name, raw_pair, reason)
+            if log_key != self._last_pre_mb_reject_log:
+                self._last_pre_mb_reject_log = log_key
+                log_debug(
+                    f"Pre-MB verworfen: source={source_name or '-'} "
+                    f"pair='{raw_pair[0]} - {raw_pair[1]}' grund={reason} "
+                    f"station='{effective_station}'"
+                )
+        return sanitized
+
+    def _sanitize_pre_mb_pair(self, pair, station_name='', source='', reject_obvious_text=False):
+        return self._pre_mb_check(
+            pair,
+            station_name=station_name,
+            source=source,
+            reject_obvious_text=reject_obvious_text,
+        )
 
     def _is_pre_mb_song_pair(self, pair, station_name='', source=''):
-        effective_station = str(station_name or WINDOW.getProperty(_P.STATION) or '').strip()
-        invalid_values = INVALID_METADATA_VALUES + ['', effective_station]
-        source_name = str(source or '').strip().lower()
-        reject_station_match = bool(
-            source_name.startswith('api')
-            or source_name.startswith('icy')
-            or source_name.startswith('asm-qf')
-            or source_name in ('stream', '')
-        )
-        kw = self._get_station_generic_keywords(effective_station)
-        return _is_pre_mb_plausible_pair(
+        sanitized = self._pre_mb_check(
             pair,
-            station_name=effective_station,
-            invalid_values=invalid_values,
-            extra_keywords=kw,
-            station_hints=self._station_name_compare_hints(effective_station),
-            station_match_min_len=self.STATION_NAME_MATCH_MIN_LEN,
-            reject_generic=True,
-            reject_station_match=reject_station_match,
+            station_name=station_name,
+            source=source,
             reject_obvious_text=True,
         )
+        return bool(sanitized[0] and sanitized[1])
 
     def _sanitize_musicplayer_pair(self, pair, station_name=''):
         return self._sanitize_pre_mb_pair(
@@ -1695,12 +1711,13 @@ class RadioMonitor(xbmc.Monitor):
                 f"'{last_song_key[0]} - {last_song_key[1]}'"
             )
 
-        WINDOW.clearProperty(_P.ARTIST)
+        # Nur Anzeige leeren. RadioMonitor.Artist + ArtistMBID/MBID (AS-Trigger) bleiben
+        # stehen, bis ein neuer Song mit MBID kommt (set_artist_trigger). Stream-Wechsel/Stop
+        # loeschen alles ueber clear_properties().
         WINDOW.clearProperty(_P.ARTIST_DISPLAY)
         WINDOW.clearProperty(_P.TITLE)
         WINDOW.clearProperty(_P.ALBUM)
         WINDOW.clearProperty(_P.ALBUM_DATE)
-        self._clear_mbid()
         WINDOW.clearProperty(_P.FIRST_REL)
         WINDOW.clearProperty(_P.BAND_FORM)
         WINDOW.clearProperty(_P.BAND_MEM)
@@ -2140,6 +2157,67 @@ class RadioMonitor(xbmc.Monitor):
         self.set_property_safe(_P.ARTIST, artist)
         log_debug(f"Artist-Trigger gesetzt: '{artist}' (MBID={mbid})")
         return True
+
+    def _maybe_schedule_mb_retry(self, artist, title, mbid, context=''):
+        """
+        Fehlt die MBID, weil MusicBrainz am Server scheiterte (503/429/Timeout), wird die
+        Suche im laufenden Song verzoegert wiederholt (MB_RETRY_DELAYS_S). Bei Erfolg setzt
+        set_artist_trigger() MBID und Artist (AS-Trigger). Hoechstens ein Retry-Lauf pro Song.
+        """
+        artist = self._normalize_display_text(artist)
+        title = self._normalize_display_text(title)
+        key = (artist, title)
+        self._current_song_pair = key
+        if mbid or not artist or not title:
+            return
+        if not _notifier.musicbrainz_unavailable():
+            return  # Server hat geantwortet, nur kein sicherer Treffer: kein Retry
+        if self._mb_retry_key == key:
+            return
+        self._mb_retry_key = key
+        generation = self.metadata_generation
+        log_debug(
+            f"MB-Retry geplant ({context or '-'}): '{artist} - {title}' "
+            f"in {', '.join(f'{d:.0f}s' for d in _MB_RETRY_DELAYS_S)}"
+        )
+        worker = threading.Thread(
+            target=self._mb_retry_worker, args=(key, generation, context), daemon=True
+        )
+        worker.start()
+
+    def _mb_retry_still_current(self, key, generation):
+        return bool(
+            not self.abortRequested()
+            and self.is_playing
+            and self.metadata_generation == generation
+            and self._current_song_pair == key
+        )
+
+    def _mb_retry_worker(self, key, generation, context=''):
+        artist, title = key
+        waited = 0.0
+        for delay in _MB_RETRY_DELAYS_S:
+            if self.waitForAbort(max(0.0, float(delay) - waited)):
+                return
+            waited = float(delay)
+            if not self._mb_retry_still_current(key, generation):
+                log_debug(f"MB-Retry abgebrochen (Song/Stream gewechselt): '{artist} - {title}'")
+                return
+            result = self._mb_query_recording_timed(title, artist, context=f'mb_retry:{context}')
+            mb_artist, mb_title, mbid = result[1], result[2], result[3]
+            if not self._mb_retry_still_current(key, generation):
+                return
+            if (mbid and mb_artist and mb_title
+                    and not self._is_dot_sensitive_artist_conflict(artist, mb_artist)
+                    and _mb_similarity(artist, mb_artist) >= _MB_LABEL_CORRECTION_MIN_SIM
+                    and _mb_similarity(title, mb_title) >= _MB_LABEL_CORRECTION_MIN_SIM):
+                self.set_artist_trigger(artist, mbid)
+                log_info(f"MB-Retry erfolgreich nach {waited:.0f}s: '{artist} - {title}' (MBID={mbid})")
+                return
+            if not _notifier.musicbrainz_unavailable():
+                log_debug(f"MB-Retry ohne sicheren Treffer, kein weiterer Versuch: '{artist} - {title}'")
+                return
+        log_debug(f"MB-Retry aufgegeben (MusicBrainz weiter nicht erreichbar): '{artist} - {title}'")
 
     @staticmethod
     def _clear_mbid():
@@ -3255,7 +3333,7 @@ class RadioMonitor(xbmc.Monitor):
 
         if snapshot.get('status') != 'hit':
             has_visible_song = bool(
-                (WINDOW.getProperty(_P.ARTIST) or '').strip()
+                (WINDOW.getProperty(_P.ARTIST_DISPLAY) or '').strip()
                 or (WINDOW.getProperty(_P.TITLE) or '').strip()
                 or self._last_qf_result
             )
@@ -3278,7 +3356,6 @@ class RadioMonitor(xbmc.Monitor):
             # QF bleibt in diesem Zustand autoritativ (z.B. "kein Song"):
             # Song-Labels aktiv leeren, damit kein alter Song stehen bleibt.
             if qf_authoritative:
-                WINDOW.clearProperty(_P.ARTIST)
                 WINDOW.clearProperty(_P.ARTIST_DISPLAY)
                 WINDOW.clearProperty(_P.TITLE)
             return
@@ -3286,7 +3363,7 @@ class RadioMonitor(xbmc.Monitor):
         title = str(snapshot.get('title') or '').strip()
         if not (artist and title):
             has_visible_song = bool(
-                (WINDOW.getProperty(_P.ARTIST) or '').strip()
+                (WINDOW.getProperty(_P.ARTIST_DISPLAY) or '').strip()
                 or (WINDOW.getProperty(_P.TITLE) or '').strip()
                 or self._last_qf_result
             )
@@ -3306,7 +3383,6 @@ class RadioMonitor(xbmc.Monitor):
             WINDOW.clearProperty(_P.QF_RESULT)
             self._stop_qf_no_hit_hold(reason='empty_hit_pair')
             if qf_authoritative:
-                WINDOW.clearProperty(_P.ARTIST)
                 WINDOW.clearProperty(_P.ARTIST_DISPLAY)
                 WINDOW.clearProperty(_P.TITLE)
             return
@@ -3317,7 +3393,6 @@ class RadioMonitor(xbmc.Monitor):
             self._last_qf_fresh_hit_pair = ('', '')
             WINDOW.clearProperty(_P.QF_RESULT)
             if qf_authoritative:
-                WINDOW.clearProperty(_P.ARTIST)
                 WINDOW.clearProperty(_P.ARTIST_DISPLAY)
                 WINDOW.clearProperty(_P.TITLE)
             return
@@ -4779,6 +4854,7 @@ class RadioMonitor(xbmc.Monitor):
                                 WINDOW.clearProperty(_P.FIRST_REL)
                             # MBID vor Artist; ohne MBID wird der Trigger zurueckgehalten.
                             self.set_artist_trigger(display_artist, mbid)
+                            self._maybe_schedule_mb_retry(display_artist, display_title, mbid, context='api')
                             log_info(f"API Update: {display_artist} - {display_title}")
                             if mbid and display_artist:
                                 time.sleep(1)  # MusicBrainz Rate-Limit einhalten
@@ -4949,9 +5025,9 @@ class RadioMonitor(xbmc.Monitor):
                     if artist:
                         # MBID vor Artist; ohne MBID wird der Trigger zurueckgehalten.
                         self.set_artist_trigger(artist, mbid)
+                        self._maybe_schedule_mb_retry(artist, title, mbid, context='musicplayer')
                         log_info(f"MusicPlayer-Fallback gesetzt: Artist='{artist}', Title='{title}', MBID='{mbid}'")
                     else:
-                        WINDOW.clearProperty(_P.ARTIST)
                         WINDOW.clearProperty(_P.ARTIST_DISPLAY)
                         WINDOW.clearProperty(_P.PLAYING)
                         log_debug("MusicPlayer-Fallback: kein Artist ermittelbar - deaktiviere RadioMonitor")
@@ -6199,12 +6275,10 @@ class RadioMonitor(xbmc.Monitor):
                                 else:
                                     WINDOW.clearProperty(_P.STREAM_TTL)
                                     WINDOW.clearProperty(_P.ICY_NOW)
-                                WINDOW.clearProperty(_P.ARTIST)
                                 WINDOW.clearProperty(_P.ARTIST_DISPLAY)
                                 WINDOW.clearProperty(_P.TITLE)
                                 WINDOW.clearProperty(_P.ALBUM)
                                 WINDOW.clearProperty(_P.ALBUM_DATE)
-                                self._clear_mbid()
                                 WINDOW.clearProperty(_P.FIRST_REL)
                                 WINDOW.clearProperty(_P.BAND_FORM)
                                 WINDOW.clearProperty(_P.BAND_MEM)
@@ -6262,16 +6336,15 @@ class RadioMonitor(xbmc.Monitor):
                             if artist:
                                 # MBID vor Artist; ohne MBID wird der Trigger zurueckgehalten.
                                 self.set_artist_trigger(artist, mbid)
+                                self._maybe_schedule_mb_retry(artist, title, mbid, context='icy')
                                 log_debug(f"Artist: {artist}")
                             else:
-                                WINDOW.clearProperty(_P.ARTIST)
                                 WINDOW.clearProperty(_P.ARTIST_DISPLAY)
                                 artist = ''
 
                             if str(decision_source or '').startswith('asm-qf') and not (artist and title):
                                 # QF-Paare nur atomar fuehren: nie halbe Labels stehen lassen.
                                 WINDOW.clearProperty(_P.TITLE)
-                                WINDOW.clearProperty(_P.ARTIST)
                                 WINDOW.clearProperty(_P.ARTIST_DISPLAY)
                                 title = ''
                                 artist = ''

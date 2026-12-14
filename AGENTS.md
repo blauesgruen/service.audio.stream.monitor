@@ -14,7 +14,10 @@
 
 ## Kritische Laufzeit-Invarianten
 - Property-Reihenfolge nicht brechen: Title > Album > `ArtistMBID` > `Artist` (AS-Trigger), Details in `TECHNISCHE_DOKUMENTATION.md`.
-- `RadioMonitor.Artist` (AS-Trigger) nur ueber `set_artist_trigger(artist, mbid)` schreiben: ohne MBID wird Artist (und die alte MBID) nicht angefasst, Anzeige (`ArtistDisplay`, `Title`, ...) laeuft unabhaengig weiter. Geschrieben wird nur bei geaendertem Wert. Loeschen (Song-Timeout, `clear_properties()`, no-usable-metadata) bleibt unveraendert.
+- `RadioMonitor.Artist` (AS-Trigger) nur ueber `set_artist_trigger(artist, mbid)` schreiben: ohne MBID wird Artist (und die alte MBID) nicht angefasst, Anzeige (`ArtistDisplay`, `Title`, ...) laeuft unabhaengig weiter. Geschrieben wird nur bei geaendertem Wert.
+- Song-Timeout und Nicht-Song-Clears (`_clear_song_properties`, no-usable-metadata, QF-Clears, paar-atomarer asm-qf-Clear) loeschen nur Anzeige-Properties (`ArtistDisplay`, `Title`, `Album`, ...). `RadioMonitor.Artist`, `ArtistMBID` und Legacy-`MBID` bleiben stehen, bis `set_artist_trigger` einen neuen Artist mit MBID setzt. Nur `clear_properties()` (Stream-Wechsel/Stop) und neue URL loeschen Artist + MBID. "Ist ein Song sichtbar?" immer ueber `ArtistDisplay` pruefen, nicht ueber `Artist`.
+- MusicBrainz: alle Requests laufen ueber `_mb_client` mit zentraler Drosselung (`MB_MIN_REQUEST_INTERVAL_S`, `APIClient._wait_for_rate_limit`). Bei MB-Ausfall (`notifier.musicbrainz_unavailable()`) ohne MBID plant `_maybe_schedule_mb_retry` hoechstens einen Retry-Lauf pro Song (`MB_RETRY_DELAYS_S`); Abbruch bei Song-/Stream-Wechsel, Treffer nur oberhalb `MB_LABEL_CORRECTION_MIN_SIM`.
+- Pre-MB-Filter zentral ueber `pre_mb_policy.sanitize_pair_for_pre_mb_with_reason` / `RadioMonitor._pre_mb_check`; verworfene Paare werden mit Grund geloggt (`Pre-MB verworfen: ... grund=...`). Neue Filter dort mit eigenem Grund-Code ergaenzen.
 - Bei Streamwechsel/Stop immer erst alte Labels loeschen (`_handle_stream_transition`, `clear_properties`).
 - MB-Korrektur nur bei hoher Aehnlichkeit (`MB_LABEL_CORRECTION_MIN_SIM`), sonst Quellwerte behalten.
 - Numerische ICY-Paare (z. B. `123 - 456`) als Nicht-Song behandeln (`NUMERIC_ID_PATTERN`).

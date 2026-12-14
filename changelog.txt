@@ -1,3 +1,9 @@
+v1.1.23 (2026-12-14)
+- Verbessert: Song-Timeout und erkannte Nicht-Songs (Werbung, Senderinfo) leeren nur noch die Anzeige (ArtistDisplay, Title, Album, ...). RadioMonitor.Artist, ArtistMBID und RadioMonitor.MBID bleiben stehen, Artist Slideshow zeigt das letzte Bild bis zum naechsten Song mit MBID. Stream-Wechsel und Stop loeschen weiter alles.
+- Neu: Scheitert die MusicBrainz-Suche am Server (503/429/Timeout), wird sie im laufenden Song nach 15 s und 30 s wiederholt; bei sicherem Treffer werden MBID und Artist nachgesetzt.
+- Fix: MusicBrainz-Anfragen werden zentral auf hoechstens eine pro 1,1 s gedrosselt (vorher teils mehrere pro Sekunde, Ursache fuer 503).
+- Neu: Diagnose-Log "Pre-MB verworfen: source=... pair=... grund=..." nennt den Filter, der ein Paar verwirft (invalid_value, numeric_pair, numeric_id, domain_artist, generic_station_name, generic_keyword, station_match, obvious_text).
+
 v1.1.22 (2026-12-14)
 - Fix: ASM-QF wird nur genutzt, wenn das QF-Addon installiert UND aktiviert ist. Nicht installiert und deaktiviert werden gleich behandelt: keine QF-Anfragen, keine Wartezeit, ASM laeuft ueber ICY + MusicBrainz.
 - Verbessert: QF-Verfuegbarkeit wird bei jedem neuen Stream und waehrend der Wiedergabe geprueft; ein zur Laufzeit (de)aktiviertes QF-Addon greift sofort.

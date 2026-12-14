@@ -407,8 +407,9 @@ Typische Setz-Reihenfolge im Metadatenpfad:
 7. `Logo`
 8. optional spaeter `BandFormed`, `BandMembers`, `Genre`
 
-Bei klar fehlenden Songdaten werden song-bezogene Felder geloescht:
-- `Artist`, `Title`, `Album`, `AlbumDate`, `ArtistMBID`, `FirstRelease`, `BandFormed`, `BandMembers`, `Genre`
+Bei klar fehlenden Songdaten (Nicht-Song, Song-Timeout) werden nur die Anzeige-Felder geloescht:
+- `ArtistDisplay`, `Title`, `Album`, `AlbumDate`, `FirstRelease`, `BandFormed`, `BandMembers`, `Genre`
+- `Artist` (AS-Trigger), `ArtistMBID` und Legacy-`MBID` bleiben stehen, bis ein neuer Song mit MBID kommt (`set_artist_trigger`); nur Stream-Wechsel/Stop (`clear_properties()`) loeschen sie
 - `Station` und `StreamTitle` bleiben fuer die Anzeige erhalten
 - `ApiNowPlaying` wird separat aus der API-Refresh-Logik gepflegt
 - `SourceSwapStatus` ist ein Diagnose-Label (`<family>:<swapped_wins>/<wins> (<share>)`) aus `station_source_stats`.
@@ -428,7 +429,7 @@ Regeln:
 - wenn MB-Laenge vorhanden aber zu kurz (Variant-/Edit-Risiko): ebenfalls Fallback `240s`
 
 Wenn Timeout ablaeuft:
-- song-bezogene Properties werden geloescht
+- Anzeige-Properties werden geloescht (`Artist` + MBID bleiben fuer Artist Slideshow stehen)
 - Timer-Debug-Properties werden zurueckgesetzt
 
 Timer-Debug-Properties:
@@ -556,6 +557,8 @@ mit `[Audio Stream Monitor]` und `ASM-QF DIAG` heranziehen.
    - `ASM-SG DIAG event=db_hint_applied` / `ASM-SG DIAG event=persist_source_hit`
    - `MB-TRACE query_recording ... elapsed=...` / `MB-TRACE identify ... elapsed=...`
    - `Song-Timeout abgelaufen`
+   - `Pre-MB verworfen: source=... pair='A - T' grund=... station=...` (Grund-Codes: `invalid_value`, `numeric_pair`, `numeric_id`, `domain_artist`, `generic_station_name`, `generic_keyword:'<kw>'`, `station_match:'<hint>'`, `obvious_text`)
+   - `MB-Retry geplant` / `MB-Retry erfolgreich nach Ns` / `MB-Retry aufgegeben` (Wiederholung bei 503/429/Timeout, `MB_RETRY_DELAYS_S`)
    - `ASM-QF DIAG event=non_fresh` (mit `fresh_reason`, `gap_source`, `gap_s`)
    - `ASM-QF DIAG event=force_apply_fresh_hit_changed_pair`
    - `ASM-QF DIAG event=hold_*` (Hold-Lifecycle und Hold-Entscheidungen)

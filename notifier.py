@@ -167,6 +167,12 @@ def musicbrainz_result(ok, exc=None):
         popup('musicbrainz_outage', STR_MB_UNAVAILABLE)
 
 
+def musicbrainz_unavailable():
+    """True, wenn die letzte MusicBrainz-Suchanfrage am Server gescheitert ist (503/429/Timeout/Fehler)."""
+    with _lock:
+        return _mb_failure_streak > 0
+
+
 def qf_addon_missing():
     """ASM-QF ist aktiviert, aber nicht installiert (Installation wurde angefordert)."""
     diagnostic_localized(STR_QF_MISSING, dedupe_key='qf_missing', min_interval_s=CONFIG_DIAGNOSTIC_INTERVAL_S)
