@@ -22,7 +22,7 @@
   - Geaendert: Artist-Slideshow-Trigger (RadioMonitor.Artist + MBID) zeigt den letzten echten Song. Neuer Song mit MBID: Bilder des Kuenstlers. Neuer Song ohne MBID (anderer Interpret): Trigger wird geleert, kein falsches Bild. Werbung, Nicht-Song und Song-Timeout lassen ihn stehen.
   - Neu: Kommt derselbe Song nach Werbung/Timeout zurueck, wird das gespeicherte Ergebnis ohne neue MusicBrainz-Suche wiederverwendet (kein neuer Trigger).
   - Fix: Weniger falsche MBIDs: ein MusicBrainz-Treffer zaehlt nur, wenn der Titel passt (ohne Zusaetze wie "(Radio Edit)") und jeder Interpret im Credit steht; die MBID ist die des ersten Interpreten. Suche ohne Artist-Filter liefert nur mit passendem Interpreten eine MBID. Gilt auch fuer den Retry.
-  - Fix: Gelernte Senderhinweise (Generic-Keywords) unter 4 Zeichen werden ignoriert und nicht mehr gelernt, damit Songs mit kurzen Titeln (z. B. "Nicky Jam & J Balvin - X") nicht als Nicht-Song verworfen werden.
+  - Fix: Gelernte Senderhinweise (Generic-Keywords) unter 4 Zeichen werden ignoriert und nicht mehr gelernt, damit Songs mit kurzen Titeln (z. B. "Nicky Jam &amp; J Balvin - X") nicht als Nicht-Song verworfen werden.
 
 v1.1.23 (2026-12-14)
   - Verbessert: Song-Timeout und erkannte Nicht-Songs (Werbung, Senderinfo) leeren nur noch die Anzeige (ArtistDisplay, Title, Album, ...). RadioMonitor.Artist, ArtistMBID und RadioMonitor.MBID bleiben stehen, Artist Slideshow zeigt das letzte Bild bis zum naechsten Song mit MBID. Stream-Wechsel und Stop loeschen weiter alles.
