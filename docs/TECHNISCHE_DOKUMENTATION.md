@@ -407,9 +407,10 @@ Typische Setz-Reihenfolge im Metadatenpfad:
 7. `Logo`
 8. optional spaeter `BandFormed`, `BandMembers`, `Genre`
 
-Bei klar fehlenden Songdaten (Nicht-Song, Song-Timeout) werden nur die Anzeige-Felder geloescht:
+Bei klar fehlenden Songdaten werden die Anzeige-Felder geloescht:
 - `ArtistDisplay`, `Title`, `Album`, `AlbumDate`, `FirstRelease`, `BandFormed`, `BandMembers`, `Genre`
-- `Artist` (AS-Trigger), `ArtistMBID` und Legacy-`MBID` bleiben stehen, bis ein neuer Song mit MBID kommt (`set_artist_trigger`); nur Stream-Wechsel/Stop (`clear_properties()`) loeschen sie
+- AS-Trigger (`Artist`, `ArtistMBID`, Legacy-`MBID`) = letzter echter Song: bei Werbung/Nicht-Song/Song-Timeout/Songende bleibt er stehen. Ein neuer Song ohne MBID leert den Trigger eines anderen Interpreten (`_clear_artist_trigger`); Artist wird nur mit MBID gesetzt (`set_artist_trigger`).
+- Kommt derselbe Song nach Werbung/Timeout zurueck (gleicher ICY-Text bzw. QF-/MP-Paar, Anzeige war leer), wird das gespeicherte Ergebnis (`_last_real_song`) ohne MB-Lookup wiederverwendet (Log: `Gleicher Song nach Unterbrechung zurueck`).
 - `Station` und `StreamTitle` bleiben fuer die Anzeige erhalten
 - `ApiNowPlaying` wird separat aus der API-Refresh-Logik gepflegt
 - `SourceSwapStatus` ist ein Diagnose-Label (`<family>:<swapped_wins>/<wins> (<share>)`) aus `station_source_stats`.
@@ -429,7 +430,7 @@ Regeln:
 - wenn MB-Laenge vorhanden aber zu kurz (Variant-/Edit-Risiko): ebenfalls Fallback `240s`
 
 Wenn Timeout ablaeuft:
-- Anzeige-Properties werden geloescht (`Artist` + MBID bleiben fuer Artist Slideshow stehen)
+- Anzeige-Properties werden geloescht (AS-Trigger `Artist` + MBID bleibt stehen, der naechste Song entscheidet)
 - Timer-Debug-Properties werden zurueckgesetzt
 
 Timer-Debug-Properties:
@@ -559,6 +560,7 @@ mit `[Audio Stream Monitor]` und `ASM-QF DIAG` heranziehen.
    - `Song-Timeout abgelaufen`
    - `Pre-MB verworfen: source=... pair='A - T' grund=... station=...` (Grund-Codes: `invalid_value`, `numeric_pair`, `numeric_id`, `domain_artist`, `generic_station_name`, `generic_keyword:'<kw>'`, `station_match:'<hint>'`, `obvious_text`)
    - `MB-Retry geplant` / `MB-Retry erfolgreich nach Ns` / `MB-Retry aufgegeben` (Wiederholung bei 503/429/Timeout, `MB_RETRY_DELAYS_S`)
+   - `MB-Kandidat verworfen: grund=...` (False-Positive-Schutz `_mb_accept_candidate`: `title_sim:<x>`, `artist_missing:'<name>'`, `no_artist_credit`, `no_artist_mbid`) / `kein akzeptierter Kandidat fuer Variante ...`
    - `ASM-QF DIAG event=non_fresh` (mit `fresh_reason`, `gap_source`, `gap_s`)
    - `ASM-QF DIAG event=force_apply_fresh_hit_changed_pair`
    - `ASM-QF DIAG event=hold_*` (Hold-Lifecycle und Hold-Entscheidungen)

@@ -16,6 +16,7 @@ import time
 from datetime import datetime
 
 from constants import (
+    GENERIC_KEYWORD_MIN_LEN,
     KEYWORD_PROMOTE_MIN_SEEN,
     SONG_CACHE_MAX_PER_STATION,
     SONG_RECOUNT_WINDOW_S,
@@ -672,8 +673,8 @@ class SongDatabase:
         today = _today()
         for candidate in candidates:
             token = str(candidate or '').strip().lower()
-            if not token:
-                continue
+            if len(token) < int(GENERIC_KEYWORD_MIN_LEN):
+                continue  # zu kurz: wuerde per Substring echte Songs treffen
             self._exec("""
                 INSERT INTO generic_strings (station_key, string, seen, last_seen)
                 VALUES (?, ?, 1, ?)
@@ -727,7 +728,11 @@ class SongDatabase:
         )
         if cursor is None:
             return ()
-        return tuple(row['string'] for row in cursor.fetchall())
+        min_len = int(GENERIC_KEYWORD_MIN_LEN)
+        return tuple(
+            row['string'] for row in cursor.fetchall()
+            if len(str(row['string'] or '').strip()) >= min_len
+        )
 
     def close(self):
         with self._lock:

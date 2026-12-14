@@ -311,6 +311,9 @@ class RadioMonitor(xbmc.Monitor):
         self._qf_requested = False  # Einstellung an (unabhaengig davon, ob ASM-QF installiert ist)
         self._current_song_pair = ('', '')  # zuletzt veroeffentlichter Song (Artist, Title)
         self._mb_retry_key = ('', '')  # Song, fuer den bereits ein MB-Retry laeuft
+        # Letzter echter Song (Schluessel + Auswertung): kommt er nach Werbung/Timeout
+        # unveraendert zurueck, wird das Ergebnis ohne neuen MB-Lookup wiederverwendet.
+        self._last_real_song = None
         self._last_pre_mb_reject_log = None  # Dedupe fuer "Pre-MB verworfen"-Diagnose
         self._pvr_qf_enabled = True
         self._last_qf_install_request_ts = 0.0
@@ -1711,9 +1714,9 @@ class RadioMonitor(xbmc.Monitor):
                 f"'{last_song_key[0]} - {last_song_key[1]}'"
             )
 
-        # Nur Anzeige leeren. RadioMonitor.Artist + ArtistMBID/MBID (AS-Trigger) bleiben
-        # stehen, bis ein neuer Song mit MBID kommt (set_artist_trigger). Stream-Wechsel/Stop
-        # loeschen alles ueber clear_properties().
+        # Nur Anzeige leeren. Der AS-Trigger (Artist + MBID) zeigt den letzten echten Song
+        # und bleibt bei Song-Timeout/Songende/Werbung/Nicht-Song stehen; der naechste echte
+        # Song entscheidet (set_artist_trigger). Stream-Wechsel/Stop: clear_properties().
         WINDOW.clearProperty(_P.ARTIST_DISPLAY)
         WINDOW.clearProperty(_P.TITLE)
         WINDOW.clearProperty(_P.ALBUM)
@@ -1759,6 +1762,7 @@ class RadioMonitor(xbmc.Monitor):
         self._reset_song_timeout_state(clear_debug=True)
         self._reset_musicplayer_trust_state('clear_properties')
         self._api_timeout_block_key = ('', '')
+        self._last_real_song = None  # Stream-Wechsel/Stop: kein Wiedererkennen ueber Sessions
         self._last_seen_api_key = ('', '')
         self._last_api_now_refresh_ts = 0.0
         self._latest_api_pair = ('', '')
@@ -2140,7 +2144,8 @@ class RadioMonitor(xbmc.Monitor):
 
         - ArtistDisplay: immer (Anzeige), nur bei Aenderung.
         - mbid vorhanden: erst ArtistMBID (+ Legacy), dann Artist (nur bei Aenderung).
-        - mbid leer: Artist und MBID bleiben unveraendert (kein Loeschen, kein neuer Trigger).
+        - mbid leer: Steht noch der Trigger eines anderen Interpreten, werden Artist + MBID
+          geleert (kein Bild statt falscher Bilder). Gleicher Interpret bleibt stehen.
         Rueckgabe: True, wenn RadioMonitor.Artist neu geschrieben wurde.
         """
         artist = self._normalize_display_text(artist)
@@ -2149,7 +2154,10 @@ class RadioMonitor(xbmc.Monitor):
         self.set_property_safe(_P.ARTIST_DISPLAY, artist, only_if_changed=True)
         mbid = str(mbid or '').strip()
         if not mbid:
-            log_debug(f"Artist-Trigger zurückgehalten (keine MBID): '{artist}'")
+            if (WINDOW.getProperty(_P.ARTIST) or '') not in ('', artist):
+                self._clear_artist_trigger(f"neuer Song ohne MBID: '{artist}'")
+            else:
+                log_debug(f"Artist-Trigger zurückgehalten (keine MBID): '{artist}'")
             return False
         self.set_property_safe(_P.MBID, mbid, only_if_changed=True)
         if (WINDOW.getProperty(_P.ARTIST) or '') == artist:
@@ -2157,6 +2165,53 @@ class RadioMonitor(xbmc.Monitor):
         self.set_property_safe(_P.ARTIST, artist)
         log_debug(f"Artist-Trigger gesetzt: '{artist}' (MBID={mbid})")
         return True
+
+    def _clear_artist_trigger(self, reason=''):
+        """
+        Leert den AS-Trigger (RadioMonitor.Artist + ArtistMBID + Legacy-MBID). Nur fuer einen
+        neuen echten Song ohne MBID (set_artist_trigger). Werbung/Nicht-Song/Timeout lassen
+        den Trigger stehen. Ein laufender MB-Retry fuer den alten Song wird gegenstandslos.
+        """
+        self._current_song_pair = ('', '')
+        if not (WINDOW.getProperty(_P.ARTIST) or WINDOW.getProperty(_P.MBID)
+                or WINDOW.getProperty(_P.MBID_LEGACY)):
+            return
+        WINDOW.clearProperty(_P.ARTIST)
+        self._clear_mbid()
+        log_debug(f"Artist-Trigger geleert ({reason or '-'})")
+
+    def _real_song_key(self, trigger_reason, stream_title, qf_pair, mp_pair):
+        """Schluessel fuer 'derselbe Song kommt zurueck': Quelle + Rohdaten der Quelle."""
+        reason = str(trigger_reason or '')
+        if reason == self.TRIGGER_QF_CHANGE:
+            pair = tuple(qf_pair or ('', ''))
+            return ('qf', pair) if pair[0] and pair[1] else None
+        if reason == self.TRIGGER_MP_CHANGE:
+            pair = tuple(mp_pair or ('', ''))
+            return ('mp', pair) if pair[0] and pair[1] else None
+        if reason in (self.TRIGGER_TITLE_CHANGE, self.TRIGGER_ICY_STALE):
+            text = str(stream_title or '').strip()
+            return ('icy', text) if text else None
+        return None  # API-/Initial-/sonstige Trigger: immer neu auswerten
+
+    def _remember_real_song(self, key, decision_source, decision_pair, result):
+        if not key or str(decision_source or '').startswith('api'):
+            # API-Paare haengen nicht am Stream-Text: kein Wiedererkennen ueber den Schluessel
+            self._last_real_song = None
+            return
+        self._last_real_song = {
+            'key': key,
+            'decision_source': decision_source,
+            'decision_pair': decision_pair,
+            'result': tuple(result),
+        }
+
+    def _reuse_last_real_song(self, key):
+        """Liefert das gespeicherte Ergebnis, wenn derselbe echte Song zurueckkommt."""
+        last = self._last_real_song
+        if not key or not last or last.get('key') != key:
+            return None
+        return last
 
     def _maybe_schedule_mb_retry(self, artist, title, mbid, context=''):
         """
@@ -6153,6 +6208,8 @@ class RadioMonitor(xbmc.Monitor):
                                 f"Songwechsel-Trigger aktiv: reason='{trigger_reason}', "
                                 f"beobachtete_Quelle='{observed_source}'"
                             )
+                            # Anzeige leer = vorher Werbung/Nicht-Song/Timeout (Regel 6)
+                            display_was_cleared = not (WINDOW.getProperty(_P.ARTIST_DISPLAY) or '').strip()
                             # First-Paint: Bei autoritativem QF-Hit Labels sofort sichtbar machen,
                             # bevor parse_stream_title() + MB-Anreicherung abgeschlossen sind.
                             if (
@@ -6218,12 +6275,32 @@ class RadioMonitor(xbmc.Monitor):
                             self._parse_prev_winner_pair = last_winner_pair
                             self._parse_trigger_reason = trigger_reason
                             self._parse_locked_source = parse_locked_source
-                            try:
-                                artist, title, album, album_date, mbid, first_release, duration_ms = self.parse_stream_title(stream_title, station_name, url)
-                            finally:
+                            real_song_key = self._real_song_key(
+                                trigger_reason, stream_title, current_qf_pair, current_mp_pair
+                            )
+                            returning_song = (
+                                self._reuse_last_real_song(real_song_key) if display_was_cleared else None
+                            )
+                            if returning_song:
+                                # Derselbe Song nach Werbung/Timeout: kein neuer Song, kein MB-Lookup,
+                                # kein neuer Trigger (Artist/MBID sind unveraendert).
+                                artist, title, album, album_date, mbid, first_release, duration_ms = returning_song['result']
+                                self._last_decision_source = returning_song['decision_source']
+                                self._last_decision_pair = returning_song['decision_pair']
                                 self._parse_prev_winner_pair = ('', '')
                                 self._parse_trigger_reason = ''
                                 self._parse_locked_source = ''
+                                log_debug(
+                                    f"Gleicher Song nach Unterbrechung zurueck, Ergebnis wiederverwendet "
+                                    f"(kein MB-Lookup): '{artist} - {title}'"
+                                )
+                            else:
+                                try:
+                                    artist, title, album, album_date, mbid, first_release, duration_ms = self.parse_stream_title(stream_title, station_name, url)
+                                finally:
+                                    self._parse_prev_winner_pair = ('', '')
+                                    self._parse_trigger_reason = ''
+                                    self._parse_locked_source = ''
                             decision_source = self._last_decision_source
                             decision_pair = self._last_decision_pair
                             if self._is_mp_decision_active():
@@ -6336,7 +6413,8 @@ class RadioMonitor(xbmc.Monitor):
                             if artist:
                                 # MBID vor Artist; ohne MBID wird der Trigger zurueckgehalten.
                                 self.set_artist_trigger(artist, mbid)
-                                self._maybe_schedule_mb_retry(artist, title, mbid, context='icy')
+                                if not returning_song:
+                                    self._maybe_schedule_mb_retry(artist, title, mbid, context='icy')
                                 log_debug(f"Artist: {artist}")
                             else:
                                 WINDOW.clearProperty(_P.ARTIST_DISPLAY)
@@ -6348,6 +6426,12 @@ class RadioMonitor(xbmc.Monitor):
                                 WINDOW.clearProperty(_P.ARTIST_DISPLAY)
                                 title = ''
                                 artist = ''
+
+                            if artist and title and not returning_song:
+                                self._remember_real_song(
+                                    real_song_key, decision_source, decision_pair,
+                                    (artist, title, album, album_date, mbid, first_release, duration_ms),
+                                )
 
                             # Logo sofort nach Artist setzen – vor dem optionalen Artist-Info-Call,
                             # damit der time.sleep(1) das Logo nicht verzögert.

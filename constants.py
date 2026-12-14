@@ -51,6 +51,10 @@ MB_WINNER_MIN_COMBINED = 55.0
 # MB-Bereinigung: Mindest-Aehnlichkeit damit MB den Artist/Title-Label korrigieren darf.
 # Unter diesem Schwellwert wird der Originalwert aus der Quelle behalten.
 MB_LABEL_CORRECTION_MIN_SIM = 0.85
+# Gelernte Generic-Keywords (generic_strings) kuerzer als dies werden weder gelernt noch
+# genutzt: Substring-Abgleich mit z. B. 'x' wuerde echte Songs ('Nicky Jam & J Balvin - X')
+# als Nicht-Song verwerfen.
+GENERIC_KEYWORD_MIN_LEN = 4
 MP_TRUST_MAX_MISMATCHES = 2
 # Feature-Flag: MusicPlayer als eigenstaendige Songquelle (parallel zu API/ICY).
 # Bewusst deaktiviert – MusicPlayer-Daten werden bereits als Vergleichsquelle

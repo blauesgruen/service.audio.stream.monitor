@@ -5,6 +5,7 @@ Enthält alle MB-Abfragefunktionen, Hilfsfunktionen und öffentliche API.
 """
 import re
 import time
+import unicodedata
 from difflib import SequenceMatcher
 
 from constants import (
@@ -14,6 +15,7 @@ from constants import (
     MB_WORK_CONTEXT_MAX_PAGES, MB_WORK_CONTEXT_MAX_DETAIL_LOOKUPS,
     MB_WORK_CONTEXT_RATE_LIMIT_S,
     MB_MIN_REQUEST_INTERVAL_S,
+    MB_LABEL_CORRECTION_MIN_SIM,
 )
 from api_client import APIClient, classify_http_error
 from cache import MusicBrainzCache
@@ -293,8 +295,11 @@ def _musicbrainz_artist_variants(artist_part):
     if ' & ' in original:
         add_variant("and-for-ampersand", original.replace(' & ', ' and '))
 
-    # Erster Künstler vor & / feat. / ft. / with
-    first_artist = re.split(r'\s*(?:&|feat\.?|ft\.?|with)\s+', original, maxsplit=1)[0].strip()
+    # Erster Künstler vor , / & / feat. / ft. / with / x / und / and.
+    # Nur Suchhilfe: ob ein Treffer gilt, entscheidet _mb_accept_candidate gegen den
+    # VOLLSTAENDIGEN Stream-Artist (alle Interpreten muessen im Credit stehen).
+    split_parts = _split_stream_artists(original)
+    first_artist = split_parts[0] if split_parts else original
     if first_artist != original:
         add_variant("first-artist", first_artist)
 
@@ -331,6 +336,152 @@ def mb_similarity(a, b):
         SequenceMatcher(None, a_norm, b_norm).ratio(),
         SequenceMatcher(None, token_sort(a), token_sort(b)).ratio(),
     )
+
+
+# ── Zentrale Kandidaten-Akzeptanz (False-Positive-Schutz) ───────────────────
+#
+# Grundsatz: Im Zweifel KEINE MBID. Jeder MB-Kandidat aus jedem Suchpfad
+# (Artist-Varianten inkl. "first-artist", Titel-only-Fallback, MB-Retry) muss
+# _mb_accept_candidate() bestehen, bevor seine Daten/MBID verwendet werden.
+
+_ARTIST_SPLIT_RE = re.compile(
+    r'\s*[,;&+]\s*'
+    r'|\s+/\s+'
+    r'|\s+(?:x|×|feat\.?|ft\.?|featuring|with|und|and|vs\.?)\s+',
+    re.IGNORECASE,
+)
+_TITLE_TAG_WORDS = (
+    'acoustic', 'akustik', 'unplugged', 'radio edit', 'edit', 'remaster', 'remix', 'mix',
+    'version', 'live', 'single', 'mono', 'stereo', 'instrumental', 'demo', 'extended',
+    'original', 'feat', 'ft.', 'featuring', 'explicit', 'clean',
+)
+_TITLE_FEAT_TAIL_RE = re.compile(r'\s+(?:feat\.?|ft\.?|featuring)\s+.*$', re.IGNORECASE)
+_TITLE_BRACKET_RE = re.compile(r'[\(\[]([^\)\]]*)[\)\]]')
+_TITLE_DASH_SUFFIX_RE = re.compile(r'\s+[-–—]\s+([^-–—]+)$')
+_YEAR_RE = re.compile(r'\b(?:19|20)\d{2}\b')
+
+
+def _split_stream_artists(artist):
+    """
+    Zerlegt einen Stream-Artist in Einzelinterpreten
+    (Trenner: , ; & + / x feat. ft. featuring with und and vs.).
+    "Cash Cash, Taylor Dayne" -> ['Cash Cash', 'Taylor Dayne'].
+    """
+    text = re.sub(r'[\(\)\[\]]', ' ', str(artist or ''))
+    parts = []
+    for part in _ARTIST_SPLIT_RE.split(text):
+        part = re.sub(r'\s+', ' ', part or '').strip()
+        if part and part.lower() not in [p.lower() for p in parts]:
+            parts.append(part)
+    return parts
+
+
+def _mb_norm_name(name):
+    """Normalisiert Interpretennamen: Akzente, Case, &/+ -> and, Satzzeichen, fuehrendes 'The'."""
+    s = unicodedata.normalize('NFKD', str(name or ''))
+    s = ''.join(ch for ch in s if not unicodedata.combining(ch)).lower()
+    s = s.replace('&', ' and ').replace('+', ' and ').replace('.', '')
+    s = re.sub(r'[^\w\s]', ' ', s)
+    s = re.sub(r'\s+', ' ', s).strip()
+    if s.startswith('the '):
+        s = s[4:]
+    return s
+
+
+def _mb_names_match(a, b):
+    na, nb = _mb_norm_name(a), _mb_norm_name(b)
+    if not na or not nb:
+        return False
+    return na == nb or mb_similarity(na, nb) >= MB_LABEL_CORRECTION_MIN_SIM
+
+
+def _mb_title_core(title):
+    """Titel ohne Versions-Zusaetze: '(Radio Edit)', '- Acoustic', '[Remastered]', 'feat. X'."""
+    t = _clean_title_part(str(title or ''))
+    changed = True
+    while changed:
+        changed = False
+        for m in _TITLE_BRACKET_RE.finditer(t):
+            content = m.group(1).lower()
+            if any(w in content for w in _TITLE_TAG_WORDS) or _YEAR_RE.search(content):
+                t = (t[:m.start()] + ' ' + t[m.end():]).strip()
+                changed = True
+                break
+        m = _TITLE_DASH_SUFFIX_RE.search(t)
+        if m:
+            content = m.group(1).lower()
+            if any(w in content for w in _TITLE_TAG_WORDS) or _YEAR_RE.search(content):
+                t = t[:m.start()].strip()
+                changed = True
+    t = _TITLE_FEAT_TAIL_RE.sub('', t)
+    return re.sub(r'\s+', ' ', t).strip() or str(title or '').strip()
+
+
+def _mb_title_similarity(stream_title, mb_title):
+    if not stream_title or not mb_title:
+        return 0.0
+    return max(
+        mb_similarity(stream_title, mb_title),
+        mb_similarity(_mb_title_core(stream_title), _mb_title_core(mb_title)),
+    )
+
+
+def _mb_credit_entries(rec):
+    """Artist-Credit-Eintraege: [(artist_mbid, [credited name, artist name, sort-name])]."""
+    entries = []
+    for credit in rec.get("artist-credit", []) or []:
+        if not isinstance(credit, dict):
+            continue
+        artist = credit.get("artist") if isinstance(credit.get("artist"), dict) else {}
+        names = [n for n in (credit.get("name"), artist.get("name"), artist.get("sort-name")) if n]
+        entries.append((artist.get("id", "") or "", names))
+    return entries
+
+
+def _mb_accept_candidate(rec, title_part, artist_part):
+    """
+    Zentrale Akzeptanzpruefung fuer einen MB-Recording-Kandidaten.
+
+    a) Titel-Aehnlichkeit >= MB_LABEL_CORRECTION_MIN_SIM (Versions-Zusaetze entfernt).
+    b) Stream-Artist steht im Artist-Credit: als Ganzes in einem Credit-Eintrag
+       ("Simon & Garfunkel", "Earth, Wind & Fire") oder JEDER Einzelinterpret
+       ("Cash Cash, Taylor Dayne") hat einen passenden Credit-Eintrag.
+    c) MBID = Credit-Eintrag des (ersten) Stream-Interpreten, nicht blind Credit[0].
+
+    Rueckgabe: (ok, grund, artist_mbid)
+    """
+    mb_title = rec.get("title", "") or ""
+    title_sim = _mb_title_similarity(title_part, mb_title)
+    if title_sim < MB_LABEL_CORRECTION_MIN_SIM:
+        return False, f"title_sim:{title_sim:.2f}", ""
+    entries = _mb_credit_entries(rec)
+    if not entries:
+        return False, "no_artist_credit", ""
+    whole_variants = [artist_part] + [v for v in _get_artist_variants(artist_part) if v != artist_part]
+    for mbid, names in entries:
+        if mbid and any(_mb_names_match(v, n) for v in whole_variants for n in names):
+            return True, "whole_artist", mbid
+    parts = _split_stream_artists(artist_part)
+    if not parts:
+        return False, "no_stream_artist", ""
+    first_mbid = ""
+    for idx, part in enumerate(parts):
+        match = next((mbid for mbid, names in entries if any(_mb_names_match(part, n) for n in names)), None)
+        if match is None:
+            return False, f"artist_missing:'{part}'", ""
+        if idx == 0:
+            first_mbid = match
+    if not first_mbid:
+        return False, "no_artist_mbid", ""
+    return True, "all_artists", first_mbid
+
+
+def _mb_log_rejection(count, reason, rec, score, context):
+    if count < 5:
+        log_debug(
+            f"MB-Kandidat verworfen: grund={reason} "
+            f"MB='{_musicbrainz_extract_artist(rec)} - {rec.get('title', '')}' Score={score} ({context})"
+        )
 
 
 def _musicbrainz_resolve_song_context(recording_mbid, expected_artist, fallback_first_release, fallback_releases):
@@ -539,12 +690,18 @@ def _musicbrainz_query_recording(title_part, artist_part):
             best_first_release_year = 9999
             best_duration_ms = 0
             _log_count = 0
+            _reject_count = 0
 
             for rec in recordings:
                 score     = int(rec.get("score", 0))
+                ok, reason, accepted_mbid = _mb_accept_candidate(rec, title_part, artist_part)
+                if not ok:
+                    _mb_log_rejection(_reject_count, reason, rec, score, f"variante={variant_label}")
+                    _reject_count += 1
+                    continue
                 mb_title  = rec.get("title", "")
                 mb_artist = _musicbrainz_extract_artist(rec)
-                mb_mbid   = _musicbrainz_extract_artist_mbid(rec)
+                mb_mbid   = accepted_mbid
                 rec_mbid  = rec.get("id", "")
                 releases  = rec.get("releases", [])
                 frd       = rec.get("first-release-date") or ""
@@ -577,6 +734,13 @@ def _musicbrainz_query_recording(title_part, artist_part):
                     best_first_release = frd[:4] if frd else ''
                     best_first_release_year = candidate_year
                     best_duration_ms = int(rec.get("length") or 0)
+
+            if best_combined < 0:
+                log_debug(
+                    f"MusicBrainz: kein akzeptierter Kandidat fuer Variante '{variant_label}' "
+                    f"({len(recordings)} Treffer verworfen: Titel/Interpreten passen nicht)"
+                )
+                continue
 
             log_debug(
                 f"MB Best-Recording für Album-Auswahl: "
@@ -637,6 +801,9 @@ def _musicbrainz_query_title_only(title_part, artist_hints=None):
             return 0, '', '', '', '', '', '', 0
 
         hints = [h for h in (artist_hints or []) if h]
+        if not hints:
+            log_debug("MB Fallback-Query: ohne Artist-Hinweis keine MBID (False-Positive-Schutz)")
+            return 0, '', '', '', '', '', '', 0
         best_combined = -1.0
         best_hint_sim = 0.0
         best_score, best_artist, best_title, best_mbid = 0, '', '', ''
@@ -646,11 +813,21 @@ def _musicbrainz_query_title_only(title_part, artist_hints=None):
         best_first_release_year = 9999
         best_duration_ms = 0
 
+        _reject_count = 0
         for rec in recordings:
             score = int(rec.get("score", 0))
+            accepted_mbid, reason = '', ''
+            for hint in hints:
+                ok, reason, accepted_mbid = _mb_accept_candidate(rec, title_part, hint)
+                if ok:
+                    break
+            if not accepted_mbid:
+                _mb_log_rejection(_reject_count, reason, rec, score, "fallback")
+                _reject_count += 1
+                continue
             mb_title = rec.get("title", "")
             mb_artist = _musicbrainz_extract_artist(rec)
-            mb_mbid   = _musicbrainz_extract_artist_mbid(rec)
+            mb_mbid   = accepted_mbid
             rec_mbid  = rec.get("id", "")
             releases  = rec.get("releases", [])
             frd       = rec.get("first-release-date") or ""
@@ -687,6 +864,13 @@ def _musicbrainz_query_title_only(title_part, artist_hints=None):
                 best_first_release = frd[:4] if frd else ''
                 best_first_release_year = candidate_year
                 best_duration_ms = int(rec.get("length") or 0)
+
+        if best_combined < 0:
+            log_debug(
+                f"MB Fallback-Query: kein akzeptierter Kandidat fuer recording:'{title_part}' "
+                f"({len(recordings)} Treffer verworfen)"
+            )
+            return 0, '', '', '', '', '', '', 0
 
         log_debug(
             f"MB Fallback Best-Recording für Album-Auswahl: "
