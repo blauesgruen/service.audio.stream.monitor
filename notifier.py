@@ -106,10 +106,12 @@ def diagnostic_localized(string_id, *args, dedupe_key=None, min_interval_s=0.0):
     diagnostic(_text(string_id, *args), dedupe_key=dedupe_key, min_interval_s=min_interval_s)
 
 
-def popup(key, string_id, *args, force=False, error=False, min_interval_s=DEFAULT_POPUP_INTERVAL_S):
+def popup(key, string_id, *args, force=False, error=False, info=False,
+          min_interval_s=DEFAULT_POPUP_INTERVAL_S):
     """
     Kodi-Benachrichtigung, pro `key` hoechstens alle `min_interval_s` Sekunden.
     force=True: ignoriert den Setting-Schalter (echte Konfigurationsfehler).
+    Symbol: error=True -> Fehler, info=True -> Info (reine Hinweise), sonst Warnung.
     """
     if not force and not _show_notifications:
         return False
@@ -117,7 +119,12 @@ def popup(key, string_id, *args, force=False, error=False, min_interval_s=DEFAUL
     if not text or _throttled(_last_popup_ts, key, min_interval_s):
         return False
     try:
-        icon = xbmcgui.NOTIFICATION_ERROR if error else xbmcgui.NOTIFICATION_WARNING
+        if error:
+            icon = xbmcgui.NOTIFICATION_ERROR
+        elif info:
+            icon = xbmcgui.NOTIFICATION_INFO
+        else:
+            icon = xbmcgui.NOTIFICATION_WARNING
         xbmcgui.Dialog().notification(ADDON_NAME, text, icon, POPUP_DISPLAY_MS)
         return True
     except Exception as exc:
@@ -203,4 +210,4 @@ def announce_update_once(profile_dir, version):
         log_debug(f"notifier: Versionsmarker nicht schreibbar: {exc}")
         return
     if previous:
-        popup('updated', STR_UPDATED, version, min_interval_s=0)
+        popup('updated', STR_UPDATED, version, info=True, min_interval_s=0)

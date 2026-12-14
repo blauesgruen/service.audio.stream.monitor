@@ -22,6 +22,7 @@
   - Fix: Werbung, die ASM-QF als Paar meldet (z. B. "google.de - Ein bisschen Verbraucherinformationen"), gilt nicht mehr als neuer Song: die Bilder des laufenden Songs bleiben stehen, kein Retry, und der Song nach der Werbung wird ohne neue MusicBrainz-Suche wiedererkannt.
   - Fix: MusicBrainz-Treffer mit Akzenten im Titel (z. B. "Sofía" fuer "Sofia") werden wieder erkannt.
   - Fix: Titel mit Zusatz wie "( Angelo Scalisi Remix )" finden wieder eine MBID (zusaetzliche Suche mit bereinigtem Titel).
+  - Verbessert: Der Update-Hinweis nach einer neuen Version erscheint mit Info-Symbol statt Warnsymbol.
 
 v1.1.24 (2026-12-15)
   - Geaendert: Artist-Slideshow-Trigger (RadioMonitor.Artist + MBID) zeigt den letzten echten Song. Neuer Song mit MBID: Bilder des Kuenstlers. Neuer Song ohne MBID (anderer Interpret): Trigger wird geleert, kein falsches Bild. Werbung, Nicht-Song und Song-Timeout lassen ihn stehen.
