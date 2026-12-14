@@ -1,3 +1,8 @@
+v1.1.22 (2026-12-14)
+- Fix: ASM-QF wird nur genutzt, wenn das QF-Addon installiert UND aktiviert ist. Nicht installiert und deaktiviert werden gleich behandelt: keine QF-Anfragen, keine Wartezeit, ASM laeuft ueber ICY + MusicBrainz.
+- Verbessert: QF-Verfuegbarkeit wird bei jedem neuen Stream und waehrend der Wiedergabe geprueft; ein zur Laufzeit (de)aktiviertes QF-Addon greift sofort.
+- Fix: Ein deaktiviertes QF-Addon loest keine Neuinstallation und keinen "nicht installiert"-Hinweis mehr aus.
+
 v1.1.21 (2026-12-14)
 - Fix: RadioMonitor.Artist (Artist-Slideshow-Trigger) wird nur noch gesetzt, wenn die MBID schon vorliegt (set_artist_trigger). Ohne MBID bleiben Artist und MBID unveraendert, Anzeige-Properties werden weiter sofort gesetzt.
 - Fix: ASM-QF wird nur genutzt, wenn das QF-Addon verfuegbar ist; die Einstellung ist ohne QF-Addon ausgeblendet.

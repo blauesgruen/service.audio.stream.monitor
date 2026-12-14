@@ -1893,10 +1893,68 @@ class RadioMonitor(xbmc.Monitor):
         except Exception:
             return False
 
-    def _ensure_qf_addon_installed(self):
+    @staticmethod
+    def _is_addon_enabled(addon_id):
+        """True nur, wenn das Addon installiert UND aktiviert ist (kein xbmcaddon-Fallback)."""
+        addon_id = str(addon_id or '').strip()
+        if not addon_id:
+            return False
+        try:
+            return bool(xbmc.getCondVisibility(f"System.AddonIsEnabled({addon_id})"))
+        except Exception:
+            return False
+
+    def _qf_addon_state(self):
+        """
+        Zustand von ASM-QF: 'enabled' (installiert + aktiviert), 'disabled'
+        (installiert, aber deaktiviert) oder 'missing' (nicht installiert).
+        JSON-RPC Addons.GetAddonDetails liefert auch deaktivierte Addons (enabled=false)
+        und einen Fehler, wenn das Addon nicht installiert ist.
+        """
+        addon_id = self.QF_SERVICE_ADDON_ID
+        try:
+            raw = xbmc.executeJSONRPC(json.dumps({
+                'jsonrpc': '2.0', 'id': 1, 'method': 'Addons.GetAddonDetails',
+                'params': {'addonid': addon_id, 'properties': ['enabled']},
+            }))
+            data = json.loads(raw or '{}')
+            if 'error' in data:
+                return 'missing'
+            details = (data.get('result') or {}).get('addon') or {}
+            if details:
+                return 'enabled' if details.get('enabled') else 'disabled'
+        except Exception as e:
+            log_debug(f"QF-Addon-Status per JSON-RPC nicht lesbar: {e}")
+        # Fallback ohne JSON-RPC: nur 'aktiviert' ist sicher erkennbar.
+        if self._is_addon_enabled(addon_id):
+            return 'enabled'
+        return 'disabled' if self._has_addon(addon_id) else 'missing'
+
+    def _refresh_qf_enabled(self, context=''):
+        """
+        QF nur nutzen, wenn eingeschaltet UND ASM-QF installiert + aktiviert ist.
+        Nicht installiert und deaktiviert werden gleich behandelt: QF aus, ICY + MusicBrainz.
+        """
+        was_enabled = self._qf_enabled
+        state = self._qf_addon_state() if self._qf_requested else ''
+        self._qf_enabled = bool(self._qf_requested and state == 'enabled')
+        if self._qf_requested and not self._qf_enabled and (was_enabled or not context):
+            reason = 'deaktiviert' if state == 'disabled' else 'nicht installiert'
+            log_debug(f"QF-Addon nicht verfügbar ({reason}) - QF aus")
+        elif self._qf_enabled and not was_enabled and context:
+            log_debug(f"QF-Addon wieder verfügbar - QF an ({context})")
+        if self._qf_enabled != was_enabled or not context:
+            self._sync_qf_enabled_property()
+        return state
+
+    def _ensure_qf_addon_installed(self, state=None):
+        """Fordert die Installation nur an, wenn ASM-QF eingeschaltet, aber NICHT installiert ist.
+        Ein deaktiviertes Addon wird nicht neu installiert (QF bleibt einfach aus)."""
         if not self._qf_requested:
             return
-        if self._has_addon(self.QF_SERVICE_ADDON_ID):
+        if state is None:
+            state = self._qf_addon_state()
+        if state != 'missing':
             return
         now_ts = time.time()
         if (now_ts - self._last_qf_install_request_ts) < 30.0:
@@ -2024,16 +2082,13 @@ class RadioMonitor(xbmc.Monitor):
             show_notifications=(addon.getSetting('show_notifications') or 'true').lower() != 'false'
         )
         self._qf_requested = (addon.getSetting('qf_enabled') or 'false').lower() == 'true'
-        # QF nur nutzen, wenn ASM-QF tatsaechlich verfuegbar ist; sonst ICY + MusicBrainz.
-        self._qf_enabled = bool(self._qf_requested and self._has_addon(self.QF_SERVICE_ADDON_ID))
-        if self._qf_requested and not self._qf_enabled:
-            log_debug("QF-Addon nicht verfügbar - QF aus")
         self._pvr_qf_enabled = (addon.getSetting('pvr_qf_enabled') or 'true').lower() != 'false'
-        self._sync_qf_enabled_property()
+        # QF nur nutzen, wenn ASM-QF installiert UND aktiviert ist; sonst ICY + MusicBrainz.
+        qf_state = self._refresh_qf_enabled()
         if not self._persist_data:
             log_info("Datenpersistenz deaktiviert – DB und JSON werden nicht geschrieben")
 
-        self._ensure_qf_addon_installed()
+        self._ensure_qf_addon_installed(qf_state or None)
 
     def onSettingsChanged(self):
         self._load_bullet_settings()
@@ -2880,8 +2935,10 @@ class RadioMonitor(xbmc.Monitor):
     def _tick_qf_request(self):
         if not self._qf_enabled or not self.is_playing:
             return
-        if not self._has_addon(self.QF_SERVICE_ADDON_ID):
-            self._ensure_qf_addon_installed()
+        if not self._is_addon_enabled(self.QF_SERVICE_ADDON_ID):
+            # Zur Laufzeit deinstalliert oder deaktiviert: QF sofort aus (kein Request mehr).
+            state = self._refresh_qf_enabled('tick_qf_request')
+            self._ensure_qf_addon_installed(state or None)
             return
 
         live_station_name = self._sanitize_station_text(WINDOW.getProperty(_P.STATION) or '')
@@ -6554,6 +6611,8 @@ class RadioMonitor(xbmc.Monitor):
                             )
                         self.current_url = playing_file
                         self.is_playing = True
+                        # QF-Verfuegbarkeit pro Wiedergabestart neu pruefen (Addon zur Laufzeit (de)aktiviert)
+                        self._refresh_qf_enabled('check_playing_new_url')
                         self._capture_stream_url_raw(playing_file)
                         self._capture_listitem_raw('check_playing_new_url')
                         self._capture_playing_item_raw()
