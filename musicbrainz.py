@@ -417,12 +417,19 @@ def _mb_title_core(title):
     return re.sub(r'\s+', ' ', t).strip() or str(title or '').strip()
 
 
+def _mb_fold(text):
+    """Akzente/Case/Leerraum angleichen: 'Sofía' == 'sofia'."""
+    s = unicodedata.normalize('NFKD', str(text or ''))
+    s = ''.join(ch for ch in s if not unicodedata.combining(ch)).casefold()
+    return re.sub(r'\s+', ' ', s).strip()
+
+
 def _mb_title_similarity(stream_title, mb_title):
     if not stream_title or not mb_title:
         return 0.0
     return max(
         mb_similarity(stream_title, mb_title),
-        mb_similarity(_mb_title_core(stream_title), _mb_title_core(mb_title)),
+        mb_similarity(_mb_fold(_mb_title_core(stream_title)), _mb_fold(_mb_title_core(mb_title))),
     )
 
 
@@ -647,9 +654,15 @@ def _musicbrainz_query_recording(title_part, artist_part):
         log_debug(f"MB Song-Cache Treffer: '{title_part}' / '{artist_part}'")
         return cached
 
-    safe_title = _musicbrainz_escape(title_part)
     artist_variants = _musicbrainz_artist_variants(artist_part)
-    for variant_label, variant_artist in artist_variants:
+    search_plan = [(title_part, label, variant) for label, variant in artist_variants]
+    # Rohtitel mit Zusatz ("Sofia ( Angelo Scalisi Remix )") findet per Phrase oft nichts:
+    # einmal zusaetzlich mit bereinigtem Titel suchen. Akzeptanz prueft weiter gegen title_part.
+    core_title = _mb_title_core(title_part)
+    if core_title and _mb_fold(core_title) != _mb_fold(title_part):
+        search_plan.append((core_title, "title-core", artist_part))
+    for search_title, variant_label, variant_artist in search_plan:
+        safe_title = _musicbrainz_escape(search_title)
         safe_artist = _musicbrainz_escape(variant_artist)
         # Token-Fallback: ohne Anführungszeichen → tokenbasierte Suche statt Phrase
         if variant_label == "no-quotes":
@@ -663,7 +676,7 @@ def _musicbrainz_query_recording(title_part, artist_part):
             "inc":   "releases+release-groups",
         }
         log_debug(
-            f"MusicBrainz Query-Variante: recording='{title_part}', "
+            f"MusicBrainz Query-Variante: recording='{search_title}', "
             f"artistname='{variant_artist}' ({variant_label})"
         )
         try:

@@ -314,6 +314,7 @@ class RadioMonitor(xbmc.Monitor):
         # Letzter echter Song (Schluessel + Auswertung): kommt er nach Werbung/Timeout
         # unveraendert zurueck, wird das Ergebnis ohne neuen MB-Lookup wiederverwendet.
         self._last_real_song = None
+        self._non_song_active = False  # Werbung seit dem letzten echten Song (fuer Regel 6)
         self._last_pre_mb_reject_log = None  # Dedupe fuer "Pre-MB verworfen"-Diagnose
         self._pvr_qf_enabled = True
         self._last_qf_install_request_ts = 0.0
@@ -1763,6 +1764,7 @@ class RadioMonitor(xbmc.Monitor):
         self._reset_musicplayer_trust_state('clear_properties')
         self._api_timeout_block_key = ('', '')
         self._last_real_song = None  # Stream-Wechsel/Stop: kein Wiedererkennen ueber Sessions
+        self._non_song_active = False
         self._last_seen_api_key = ('', '')
         self._last_api_now_refresh_ts = 0.0
         self._latest_api_pair = ('', '')
@@ -2152,6 +2154,11 @@ class RadioMonitor(xbmc.Monitor):
         if not artist:
             return False
         self.set_property_safe(_P.ARTIST_DISPLAY, artist, only_if_changed=True)
+        if self._is_ad_artist(artist):
+            # Werbung (z. B. QF-Paar "google.de - ..."): kein neuer Song, Trigger bleibt (Regel 4)
+            self._non_song_active = True
+            log_debug(f"Artist-Trigger unveraendert (Werbung): '{artist}'")
+            return False
         mbid = str(mbid or '').strip()
         if not mbid:
             if (WINDOW.getProperty(_P.ARTIST) or '') not in ('', artist):
@@ -2165,6 +2172,11 @@ class RadioMonitor(xbmc.Monitor):
         self.set_property_safe(_P.ARTIST, artist)
         log_debug(f"Artist-Trigger gesetzt: '{artist}' (MBID={mbid})")
         return True
+
+    @staticmethod
+    def _is_ad_artist(artist):
+        """Werbung mit Domain als Interpret ('o2online.de', 'google.de'): kein echter Song."""
+        return bool(_DOMAIN_ARTIST_RE.match(str(artist or '').strip()))
 
     def _clear_artist_trigger(self, reason=''):
         """
@@ -2195,6 +2207,9 @@ class RadioMonitor(xbmc.Monitor):
         return None  # API-/Initial-/sonstige Trigger: immer neu auswerten
 
     def _remember_real_song(self, key, decision_source, decision_pair, result):
+        if result and self._is_ad_artist(result[0]):
+            return  # Werbung ist kein echter Song: letzten echten Song behalten
+        self._non_song_active = False
         if not key or str(decision_source or '').startswith('api'):
             # API-Paare haengen nicht am Stream-Text: kein Wiedererkennen ueber den Schluessel
             self._last_real_song = None
@@ -2221,6 +2236,8 @@ class RadioMonitor(xbmc.Monitor):
         """
         artist = self._normalize_display_text(artist)
         title = self._normalize_display_text(title)
+        if self._is_ad_artist(artist):
+            return  # Werbung: laufender Retry fuer den letzten echten Song bleibt gueltig
         key = (artist, title)
         self._current_song_pair = key
         if mbid or not artist or not title:
@@ -6209,7 +6226,10 @@ class RadioMonitor(xbmc.Monitor):
                                 f"beobachtete_Quelle='{observed_source}'"
                             )
                             # Anzeige leer = vorher Werbung/Nicht-Song/Timeout (Regel 6)
-                            display_was_cleared = not (WINDOW.getProperty(_P.ARTIST_DISPLAY) or '').strip()
+                            display_was_cleared = (
+                                not (WINDOW.getProperty(_P.ARTIST_DISPLAY) or '').strip()
+                                or self._non_song_active
+                            )
                             # First-Paint: Bei autoritativem QF-Hit Labels sofort sichtbar machen,
                             # bevor parse_stream_title() + MB-Anreicherung abgeschlossen sind.
                             if (
@@ -6290,6 +6310,7 @@ class RadioMonitor(xbmc.Monitor):
                                 self._parse_prev_winner_pair = ('', '')
                                 self._parse_trigger_reason = ''
                                 self._parse_locked_source = ''
+                                self._non_song_active = False
                                 log_debug(
                                     f"Gleicher Song nach Unterbrechung zurueck, Ergebnis wiederverwendet "
                                     f"(kein MB-Lookup): '{artist} - {title}'"

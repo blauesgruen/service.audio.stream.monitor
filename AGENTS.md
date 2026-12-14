@@ -18,7 +18,7 @@
   1. Neuer Song MIT MBID -> erst MBID, dann Artist (nur bei Aenderung).
   2. Neuer Song OHNE MBID -> Artist + MBID leeren, wenn noch ein anderer Interpret steht (gleicher Interpret bleibt). Anzeige (`ArtistDisplay`, `Title`) laeuft unabhaengig weiter; Artist wird nie ohne MBID gesetzt.
   3. MB-Retry findet MBID -> wie 1.
-  4. Werbung/Nicht-Song (Status-Erkennung, no-usable-metadata, QF-authoritative "kein Song", MusicPlayer ohne Artist, paar-atomarer asm-qf-Clear) -> Trigger unveraendert, nur Anzeige leeren. Ein laufender MB-Retry fuer den letzten echten Song laeuft weiter.
+  4. Werbung/Nicht-Song (Status-Erkennung, no-usable-metadata, QF-authoritative "kein Song", MusicPlayer ohne Artist, paar-atomarer asm-qf-Clear, Domain-Interpret wie `google.de - ...` auch aus ASM-QF: `_is_ad_artist`) -> Trigger unveraendert, nur Anzeige leeren. Werbung startet keinen Retry und wird nicht als letzter echter Song gemerkt; danach greift Regel 6 (`_non_song_active`). Ein laufender MB-Retry fuer den letzten echten Song laeuft weiter.
   5. Song-Timeout und Songende-Detektor -> Trigger unveraendert, nur Anzeige leeren; der naechste Song entscheidet.
   6. Derselbe Song kommt nach Werbung/Timeout zurueck (Anzeige war leer, gleicher Quell-Schluessel `_real_song_key`: ICY-Text bzw. QF-/MP-Paar) -> kein neuer Song: gespeichertes Ergebnis (`_last_real_song`) wiederverwenden, kein `parse_stream_title`/MB-Lookup, kein Retry, kein neuer Trigger. API-Gewinner werden nicht gemerkt. `clear_properties()` verwirft den gemerkten Song.
   Stream-Wechsel/Stop (`clear_properties()`) loeschen alles. "Ist ein Song sichtbar?" immer ueber `ArtistDisplay` pruefen, nicht ueber `Artist`.
