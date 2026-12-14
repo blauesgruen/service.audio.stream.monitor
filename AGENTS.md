@@ -35,7 +35,7 @@
 - Optionaler externer QF-Pfad: Request/Response via Window-Properties `RadioMonitor.QF.*`; QF kann im Lock autoritativ sein.
 - Supersede-Regel: wird ein laufender QF-Request intern ueberholt, muss die alte Request-ID explizit mit terminalem Status beantwortet werden, sonst bleibt ASM bis `QF_NO_RESPONSE_FALLBACK_S` im no-response-Wartefenster.
 - Aktiver ASM-QF-Lock: reiner ICY-`StreamTitle`-Wechsel triggert keinen Quellenwechsel; QF-Paarwechsel darf im Lock auch ohne strikten `fresh`-Request-ID-Match erkannt werden.
-- QF-Prefill fuer Skin-Kompatibilitaet: bei QF-`hit` werden `RadioMonitor.Artist` und `RadioMonitor.ArtistDisplay` synchron gesetzt.
+- QF-Prefill fuer Skin-Kompatibilitaet: bei QF-`hit` werden nur `RadioMonitor.ArtistDisplay` und `Title` frueh gesetzt. `RadioMonitor.Artist` (AS-Trigger) wird erst nach der MB-Aufloesung geschrieben, nachdem `ArtistMBID` + Legacy-`RadioMonitor.MBID` gesetzt sind; der Prefill darf die MBID nicht loeschen.
 - Winner-Detailquelle sichtbar halten: bei QF-ICY-Pfad `SourceDetail=asm-qf_icy`, bei sicherem MB-Swap `asm-qf_icy_swapped`.
 - Bei aktivem QF-no-hit-hold werden Trigger/Clears defensiv geparkt (`hold_park_trigger`, `hold_skip_no_usable_clear`), Song-Ende-Signale (Detektor/Timeout) bleiben davon unberuehrt.
 
@@ -58,4 +58,5 @@
 - Bei DB-Aenderungen Migration in `SongDatabase._migrate()` mitdenken.
 - Keine neuen API-Calls fuer nicht-whitelisted Quellen einbauen.
 - Bei neuen Properties: in `constants.py` (`PropertyNames`) aufnehmen und in `clear_properties()` konsequent loeschen.
+- Nutzer-Meldungen ausserhalb des Logs nur ueber `notifier.py`: Diagnose-Zeilen per `notifier.diagnostic()`, Popups per `notifier.popup()` bzw. fachlicher Funktion (gedrosselt, Setting `show_notifications`; `force=True` nur fuer echte Konfigurationsfehler). Kein direktes `xbmcgui.Dialog().notification` im Service.
 

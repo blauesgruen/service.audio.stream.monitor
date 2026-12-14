@@ -14,9 +14,10 @@ from constants import (
     MB_WORK_CONTEXT_MAX_PAGES, MB_WORK_CONTEXT_MAX_DETAIL_LOOKUPS,
     MB_WORK_CONTEXT_RATE_LIMIT_S,
 )
-from api_client import APIClient
+from api_client import APIClient, classify_http_error
 from cache import MusicBrainzCache
 from logger import log_debug, log_info, log_warning
+import notifier as _notifier
 from metadata import clean_title_part as _clean_title_part, get_artist_variants as _get_artist_variants
 
 
@@ -513,6 +514,7 @@ def _musicbrainz_query_recording(title_part, artist_part):
         )
         try:
             data = _mb_client.get(MUSICBRAINZ_API_URL, params=params).json()
+            _notifier.musicbrainz_result(True)
             recordings = data.get("recordings", [])
             if not recordings:
                 log_debug(
@@ -595,6 +597,10 @@ def _musicbrainz_query_recording(title_part, artist_part):
 
         except Exception as e:
             log_warning(f"MusicBrainz Fehler Variante '{variant_label}': {e}")
+            _notifier.musicbrainz_result(False, e)
+            if classify_http_error(e):
+                # Server nicht erreichbar/gedrosselt: weitere Varianten wuerden nur erneut scheitern
+                break
 
     log_debug(
         f"MusicBrainz: keine Variante lieferte Treffer "
@@ -621,6 +627,7 @@ def _musicbrainz_query_title_only(title_part, artist_hints=None):
     }
     try:
         data = _mb_client.get(MUSICBRAINZ_API_URL, params=params).json()
+        _notifier.musicbrainz_result(True)
         recordings = data.get("recordings", [])
         if not recordings:
             log_debug(f"MB Fallback-Query: kein Treffer für recording:'{title_part}'")
@@ -696,6 +703,7 @@ def _musicbrainz_query_title_only(title_part, artist_hints=None):
 
     except Exception as e:
         log_warning(f"MB Fallback-Query Fehler: {e}")
+        _notifier.musicbrainz_result(False, e)
         return 0, '', '', '', '', '', '', 0
 
 

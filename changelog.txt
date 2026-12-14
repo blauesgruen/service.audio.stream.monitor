@@ -1,3 +1,9 @@
+v1.1.20 (2026-12-14)
+- Fix: Artist Slideshow liest MBID und Artist zusammen: QF-Prefill/First-Paint setzen nur noch ArtistDisplay und Title; RadioMonitor.Artist folgt erst nach der MusicBrainz-Aufloesung, nachdem die MBID gesetzt ist.
+- Neu: Zentrale Meldungen (notifier.py): Kodi-Hinweise bei dauerhaftem MusicBrainz-Ausfall (nach 5 fehlgeschlagenen Anfragen in Folge), fehlendem ASM-QF-Addon, unbenutzbarer Songdatenbank und einmalig nach einem Update; gedrosselt (max. 1x/Stunde je Meldung) und per Einstellung "Hinweise einblenden" abschaltbar (Konfigurationsfehler werden immer gezeigt).
+- Neu: Live-Diagnose zeigt MusicBrainz-Ausfall/-Wiederkehr (503/429/Timeout) und erkannte Werbung; alle Diagnose-Zeilen laufen zentral ueber notifier.diagnostic().
+- Verbessert: Bei MusicBrainz 503/429/Timeout werden die uebrigen Suchvarianten uebersprungen, um den Server nicht weiter zu belasten.
+
 v1.1.19 (2026-12-13)
 - Fix: Artist Slideshow bekommt wieder die MusicBrainz-ID: `RadioMonitor.MBID` (veraltet) spiegelt `RadioMonitor.ArtistMBID`.
 - Fix: Werbung wie "o2online.de - ..." (Interpret sieht wie Domain aus) wird als Nicht-Song verworfen.

@@ -23,6 +23,7 @@ from constants import (
     SOURCE_STATS_FAMILIES,
 )
 from logger import log_warning
+import notifier as _notifier
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS songs (
@@ -132,6 +133,8 @@ class SongDatabase:
             except Exception as e:
                 self._conn = None
                 log_warning(f"Song DB open fehlgeschlagen: {e}")
+                if not self._read_only:
+                    _notifier.database_unusable()
 
     @staticmethod
     def _looks_like_song(text):

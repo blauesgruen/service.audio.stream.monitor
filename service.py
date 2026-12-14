@@ -50,6 +50,7 @@ from constants import (
     DOMAIN_ARTIST_PATTERN as _DOMAIN_ARTIST_RE
 )
 from logger import log_debug, log_info, log_warning, log_error
+import notifier as _notifier
 from api_client import APIClient
 from source_policy import SourcePolicy
 from station_profiles import StationProfileStore
@@ -362,6 +363,7 @@ class RadioMonitor(xbmc.Monitor):
         self.analysis_enabled = bool(ANALYSIS_ENABLED)
         self._analysis_seq = 0
         self._diagnostic_activity = deque(maxlen=7)
+        _notifier.register_activity_sink(self._append_diagnostic_activity)
         self._last_diagnostic_qf_nohit_id = ''
         self._last_diagnostic_qf_hit_id = ''
         self._last_diagnostic_qf_error_id = ''
@@ -371,6 +373,7 @@ class RadioMonitor(xbmc.Monitor):
         # Event-Handler für Player-Events
         self.player_monitor = PlayerMonitor(self)
         self._load_bullet_settings()
+        self._announce_update_once()
 
         log_info("Service gestartet")
 
@@ -1682,7 +1685,7 @@ class RadioMonitor(xbmc.Monitor):
                 clear_summary = 'Songanzeige geleert: mehrere Hinweise sprechen für ein Songende'
             else:
                 clear_summary = 'Songanzeige geleert: ' + str(reason_text)
-            self._append_diagnostic_activity(f"{time.strftime('%H:%M:%S')}  {clear_summary}")
+            _notifier.diagnostic(clear_summary)
 
         if enable_api_block and last_song_key[0] and last_song_key[1]:
             self._api_timeout_block_key = (last_song_key[0], last_song_key[1])
@@ -1898,6 +1901,7 @@ class RadioMonitor(xbmc.Monitor):
         if (now_ts - self._last_qf_install_request_ts) < 30.0:
             return
         self._last_qf_install_request_ts = now_ts
+        _notifier.qf_addon_missing()
         try:
             xbmc.executebuiltin(f"InstallAddon({self.QF_SERVICE_ADDON_ID})")
             log_info(
@@ -1909,6 +1913,15 @@ class RadioMonitor(xbmc.Monitor):
                 f"ASM-QF aktiviert, Auto-Installation fehlgeschlagen "
                 f"('{self.QF_SERVICE_ADDON_ID}'): {e}"
             )
+
+    def _announce_update_once(self):
+        """Einmaliger Hinweis beim ersten Start nach einem Addon-Update."""
+        try:
+            profile_path = xbmcvfs.translatePath(ADDON.getAddonInfo('profile')) if xbmcvfs is not None else ''
+            if profile_path:
+                _notifier.announce_update_once(profile_path, ADDON.getAddonInfo('version'))
+        except Exception as e:
+            log_debug(f"Update-Hinweis nicht moeglich: {e}")
 
     def _sync_qf_enabled_property(self):
         """Spiegelt den ASM-QF-Settingschalter als boolsche Window-Property fuer Skins."""
@@ -2006,6 +2019,9 @@ class RadioMonitor(xbmc.Monitor):
         color   = addon.getSetting('bullet_color') or 'green'
         self._bullet_prefix = f'[COLOR {color}]•[/COLOR] ' if enabled else ''
         self._persist_data  = addon.getSetting('persist_data').lower() != 'false'
+        _notifier.configure(
+            show_notifications=(addon.getSetting('show_notifications') or 'true').lower() != 'false'
+        )
         self._qf_enabled = (addon.getSetting('qf_enabled') or 'false').lower() == 'true'
         self._pvr_qf_enabled = (addon.getSetting('pvr_qf_enabled') or 'true').lower() != 'false'
         self._sync_qf_enabled_property()
@@ -3041,9 +3057,7 @@ class RadioMonitor(xbmc.Monitor):
                 else:
                     qf_wait_reason = 'Antwort ließ sich keiner aktuellen Suche zuordnen'
                 self._set_diagnostic_stage('ASM-QF prüft Antwort', qf_wait_reason)
-                self._append_diagnostic_activity(
-                    f"{time.strftime('%H:%M:%S')}  ASM-QF: {qf_wait_reason}"
-                )
+                _notifier.diagnostic(f"ASM-QF: {qf_wait_reason}")
             return
         self._last_qf_nonfresh_diag = ''
         self._last_qf_nonfresh_log_ts = 0.0
@@ -3082,9 +3096,7 @@ class RadioMonitor(xbmc.Monitor):
                     qf_activity = 'ASM-QF: Senderdaten nicht abrufbar; Songprüfung nicht gestartet'
                 else:
                     qf_activity = 'ASM-QF ohne Treffer: kein passender Song'
-                self._append_diagnostic_activity(
-                    f"{time.strftime('%H:%M:%S')}  {qf_activity}"
-                )
+                _notifier.diagnostic(qf_activity)
             elif response_status == 'hit' and response_id != self._last_diagnostic_qf_hit_id:
                 self._last_diagnostic_qf_hit_id = response_id
                 qf_artist = str(snapshot.get('artist') or '').strip()
@@ -3095,17 +3107,13 @@ class RadioMonitor(xbmc.Monitor):
                         'ASM-QF hat einen Treffer',
                         f"{qf_pair_text} wird auf Vollständigkeit geprüft und für Kodi vorbereitet.",
                     )
-                    self._append_diagnostic_activity(
-                        f"{time.strftime('%H:%M:%S')}  ASM-QF fand: {qf_pair_text}"
-                    )
+                    _notifier.diagnostic(f"ASM-QF fand: {qf_pair_text}")
                 else:
                     self._set_diagnostic_stage(
                         'ASM-QF lieferte unvollständige Daten',
                         'Künstler oder Titel fehlen. Das Ergebnis kann nicht übernommen werden.',
                     )
-                    self._append_diagnostic_activity(
-                        f"{time.strftime('%H:%M:%S')}  ASM-QF: Treffer verworfen, Künstler oder Titel fehlt"
-                    )
+                    _notifier.diagnostic("ASM-QF: Treffer verworfen, Künstler oder Titel fehlt")
             elif response_status in ('error', 'timeout', 'resolve_error') and response_id != self._last_diagnostic_qf_error_id:
                 self._last_diagnostic_qf_error_id = response_id
                 qf_error_reason = str(snapshot.get('reason') or '').replace('_', ' ').strip()
@@ -3118,7 +3126,7 @@ class RadioMonitor(xbmc.Monitor):
                 if qf_error_reason:
                     qf_error_text += f" ({qf_error_reason})"
                 self._set_diagnostic_stage('ASM-QF-Ergebnis nicht verwendbar', qf_error_text)
-                self._append_diagnostic_activity(f"{time.strftime('%H:%M:%S')}  {qf_error_text}")
+                _notifier.diagnostic(qf_error_text)
         if response_id and self._is_qf_terminal_status(response_status):
             self._remember_qf_terminal_response(
                 response_id,
@@ -3226,12 +3234,12 @@ class RadioMonitor(xbmc.Monitor):
         if label != self._last_qf_result:
             self._last_qf_result = label
             self.set_property_safe(_P.QF_RESULT, label)
-            # Im Exklusiv-Modus werden Artist/Title Labels sofort mit den 
+            # Im Exklusiv-Modus werden die Anzeige-Labels sofort mit den
             # ASM-QF Daten vorbefüllt (Poll-Feedback), noch bevor MB entscheidet.
+            # RadioMonitor.Artist (AS-Trigger) bewusst NICHT hier: Artist Slideshow
+            # liest direkt nach Artist die MBID. Artist wird erst nach der
+            # MB-Aufloesung geschrieben, nachdem MBID/MBID_LEGACY gesetzt sind.
             if self._qf_enabled:
-                self.set_property_safe(_P.ARTIST, artist)
-                # Viele Skins rendern ArtistDisplay statt Artist.
-                # Daher QF-Prefill konsistent auf beide Properties schreiben.
                 self.set_property_safe(_P.ARTIST_DISPLAY, artist)
                 self.set_property_safe(_P.TITLE, title)
 
@@ -3726,6 +3734,7 @@ class RadioMonitor(xbmc.Monitor):
             return None, None
         if _DOMAIN_ARTIST_RE.match(a):
             log_debug(f"kein Song (Werbung): Interpret sieht wie Domain aus: '{a}'")
+            _notifier.advertisement_detected(a)
             return None, None
         return a, t
 
@@ -5497,9 +5506,7 @@ class RadioMonitor(xbmc.Monitor):
             'Stream wird geöffnet',
             'Verbindung zum Audiostream wird aufgebaut.',
         )
-        self._append_diagnostic_activity(
-            f"{time.strftime('%H:%M:%S')}  Streamverbindung wird aufgebaut"
-        )
+        _notifier.diagnostic("Streamverbindung wird aufgebaut")
 
         # Timer-Status beim Start des Workers sauber initialisieren.
         # Gilt auch für den No-ICY-Pfad (API/MusicPlayer-Fallback).
@@ -5522,9 +5529,7 @@ class RadioMonitor(xbmc.Monitor):
                 'Streamtitel nicht verfügbar',
                 'Der Stream liefert keine ICY-Titel. Verfügbare Senderdienste werden geprüft.',
             )
-            self._append_diagnostic_activity(
-                f"{time.strftime('%H:%M:%S')}  Stream liefert keine ICY-Titel; Fallback wird geprüft"
-            )
+            _notifier.diagnostic("Stream liefert keine ICY-Titel; Fallback wird geprüft")
             log_warning("Keine ICY-Metadaten verfuegbar - wechsle zu Fallback")
             WINDOW.clearProperty(_P.ICY_NOW)
             if not self._is_api_source_allowed():
@@ -5550,9 +5555,7 @@ class RadioMonitor(xbmc.Monitor):
             'Stream verbunden',
             'Titelinformationen werden laufend aus dem Audiostream gelesen.',
         )
-        self._append_diagnostic_activity(
-            f"{time.strftime('%H:%M:%S')}  Stream verbunden; Titelinformationen werden gelesen"
-        )
+        _notifier.diagnostic("Stream verbunden; Titelinformationen werden gelesen")
         response = stream_info.get('response')
         last_title = ""
         last_song_key = ('', '', '')
@@ -5725,9 +5728,7 @@ class RadioMonitor(xbmc.Monitor):
                             last_title = stream_title
                             log_debug(f"Neuer StreamTitle erkannt: '{stream_title}'")
                             if stream_title:
-                                self._append_diagnostic_activity(
-                                    f"{time.strftime('%H:%M:%S')}  Streamtitel empfangen: {stream_title}"
-                                )
+                                _notifier.diagnostic(f"Streamtitel empfangen: {stream_title}")
                             if self._is_generic_stream_title(stream_title, station_name):
                                 self._set_diagnostic_stage(
                                     'Senderinformation erkannt',
@@ -6000,9 +6001,9 @@ class RadioMonitor(xbmc.Monitor):
                                 and current_qf_pair[0]
                                 and current_qf_pair[1]
                             ):
+                                # Nur Anzeige frueh setzen. Artist (AS-Trigger) folgt erst nach
+                                # der MB-Aufloesung, damit MBID vor Artist gesetzt ist.
                                 self.set_property_safe(_P.TITLE, current_qf_pair[1])
-                                self._clear_mbid()
-                                self.set_property_safe(_P.ARTIST, current_qf_pair[0])
                                 self.set_property_safe(_P.ARTIST_DISPLAY, current_qf_pair[0])
                                 self._log_qf_diag('first_paint_qf', {
                                     'trigger_reason': trigger_reason,

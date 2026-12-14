@@ -1,5 +1,5 @@
 ﻿<?xml version="1.0" encoding="UTF-8"?>
-<addon id="service.audio.stream.monitor" name="Audio Stream Monitor" provider-name="blauesgruen" version="1.1.19">
+<addon id="service.audio.stream.monitor" name="Audio Stream Monitor" provider-name="blauesgruen" version="1.1.20">
   <requires>
     <import addon="xbmc.python" version="3.0.0"/>
     <import addon="script.module.requests" />
@@ -18,7 +18,13 @@
     <summary lang="en_GB">Universal monitor for HTTP/HTTPS audio streams</summary>
     <description lang="de_DE">Optimiert und normalisiert Metadaten aus HTTP/HTTPS-Audiostreams (z. B. Webradio), gleicht Artist- und Titelinformationen mit MusicBrainz ab und aktualisiert Kodi-InfoLabels für eine präzisere Weiterverarbeitung durch Addons wie Artist Slideshow.</description>
     <description lang="en_GB">Enhances and normalizes metadata from HTTP/HTTPS audio streams (e.g. web radio), matches artist and title information via MusicBrainz, and updates Kodi InfoLabels for improved compatibility with add-ons such as Artist Slideshow.</description>
-    <news>v1.1.19 (2026-12-13)
+    <news>v1.1.20 (2026-12-14)
+  - Fix: Artist Slideshow liest MBID und Artist zusammen: QF-Prefill/First-Paint setzen nur noch ArtistDisplay und Title; RadioMonitor.Artist folgt erst nach der MusicBrainz-Aufloesung, nachdem die MBID gesetzt ist.
+  - Neu: Zentrale Meldungen (notifier.py): Kodi-Hinweise bei dauerhaftem MusicBrainz-Ausfall (nach 5 fehlgeschlagenen Anfragen in Folge), fehlendem ASM-QF-Addon, unbenutzbarer Songdatenbank und einmalig nach einem Update; gedrosselt (max. 1x/Stunde je Meldung) und per Einstellung "Hinweise einblenden" abschaltbar (Konfigurationsfehler werden immer gezeigt).
+  - Neu: Live-Diagnose zeigt MusicBrainz-Ausfall/-Wiederkehr (503/429/Timeout) und erkannte Werbung; alle Diagnose-Zeilen laufen zentral ueber notifier.diagnostic().
+  - Verbessert: Bei MusicBrainz 503/429/Timeout werden die uebrigen Suchvarianten uebersprungen, um den Server nicht weiter zu belasten.
+
+v1.1.19 (2026-12-13)
   - Fix: Artist Slideshow bekommt wieder die MusicBrainz-ID: RadioMonitor.MBID (veraltet) spiegelt RadioMonitor.ArtistMBID.
   - Fix: Werbung wie "o2online.de - ..." (Interpret sieht wie Domain aus) wird als Nicht-Song verworfen.
   - Verbessert: Debug-Log zeigt RadioMonitor.ArtistDisplay und RadioMonitor.MBID.

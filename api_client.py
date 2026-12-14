@@ -10,6 +10,21 @@ from typing import Optional, Dict, Any
 from logger import log_warning
 
 
+def classify_http_error(exc):
+    """
+    Ordnet einen Request-Fehler ein.
+    Rueckgabe: '503', '429', 'timeout' oder '' (sonstiger Fehler).
+    '503'/'429'/'timeout' bedeuten: Server nicht erreichbar oder drosselt.
+    """
+    response = getattr(exc, 'response', None)
+    status = getattr(response, 'status_code', None)
+    if status in (503, 429):
+        return str(status)
+    if isinstance(exc, requests.Timeout):
+        return 'timeout'
+    return ''
+
+
 class APIClient:
     """
     HTTP-Client mit automatischen Retries und Exponential-Backoff.

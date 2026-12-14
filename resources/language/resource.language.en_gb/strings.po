@@ -94,3 +94,47 @@ msgstr "Open live diagnostics"
 msgctxt "#32043"
 msgid "Close"
 msgstr ""
+
+msgctxt "#32060"
+msgid "Show notifications (errors and hints)"
+msgstr ""
+
+msgctxt "#32061"
+msgid "MusicBrainz is not responding - songs without artist ID"
+msgstr ""
+
+msgctxt "#32062"
+msgid "ASM-QF is enabled but not installed"
+msgstr ""
+
+msgctxt "#32063"
+msgid "Song database unusable - song history is not saved"
+msgstr ""
+
+msgctxt "#32064"
+msgid "Audio Stream Monitor updated to version %s"
+msgstr ""
+
+msgctxt "#32065"
+msgid "MusicBrainz unreachable (%s) - song plays without artist ID"
+msgstr ""
+
+msgctxt "#32066"
+msgid "MusicBrainz: %s requests failed in a row (%s)"
+msgstr ""
+
+msgctxt "#32067"
+msgid "MusicBrainz is reachable again"
+msgstr ""
+
+msgctxt "#32068"
+msgid "Advertisement detected, not a song: '%s'"
+msgstr ""
+
+msgctxt "#32069"
+msgid "timeout"
+msgstr ""
+
+msgctxt "#32070"
+msgid "error"
+msgstr ""
