@@ -1,3 +1,9 @@
+v1.1.26 (2026-12-15)
+- Fix: MB-Retry wird jetzt auch geplant, wenn nur eine von mehreren MusicBrainz-Anfragen eines Songs an 503/429/Timeout scheitert (vorher hob eine spaetere fehlerfreie Anfrage den Fehler auf, der Retry startete nie).
+- Fix: Findet der MB-Retry die MBID, wird sie auch im gemerkten Song gespeichert; kommt der Song nach Werbung zurueck, wird das Ergebnis mit MBID wiederverwendet.
+- Fix: Werbe-Jingles im Interpretenfeld (z. B. "Kurze Werbepause - Wirklich kurz") gelten als Werbung: Bilder des laufenden Songs bleiben, kein MusicBrainz-Lookup (Diagnose-Grund ad_text).
+- Fix: Doppelte Bandmitglieder in RadioMonitor.BandMembers entfernt.
+
 v1.1.25 (2026-12-15)
 - Fix: Werbung, die ASM-QF als Paar meldet (z. B. "google.de - Ein bisschen Verbraucherinformationen"), gilt nicht mehr als neuer Song: die Bilder des laufenden Songs bleiben stehen, kein Retry, und der Song nach der Werbung wird ohne neue MusicBrainz-Suche wiedererkannt.
 - Fix: MusicBrainz-Treffer mit Akzenten im Titel (z. B. "Sofía" fuer "Sofia") werden wieder erkannt.

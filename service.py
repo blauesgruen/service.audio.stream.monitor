@@ -99,6 +99,7 @@ from pre_mb_policy import (
     is_station_name_match_pair as _is_station_name_match_pair,
     is_obvious_non_song_text as _pre_mb_is_obvious_non_song_text,
     sanitize_pair_for_pre_mb_with_reason as _sanitize_pair_for_pre_mb_with_reason,
+    is_ad_artist_text as _is_ad_artist_text,
 )
 
 
@@ -2175,8 +2176,8 @@ class RadioMonitor(xbmc.Monitor):
 
     @staticmethod
     def _is_ad_artist(artist):
-        """Werbung mit Domain als Interpret ('o2online.de', 'google.de'): kein echter Song."""
-        return bool(_DOMAIN_ARTIST_RE.match(str(artist or '').strip()))
+        """Werbung als Interpret: Domain ('google.de') oder Werbe-Jingle ('Kurze Werbepause')."""
+        return _is_ad_artist_text(artist)
 
     def _clear_artist_trigger(self, reason=''):
         """
@@ -2221,6 +2222,24 @@ class RadioMonitor(xbmc.Monitor):
             'result': tuple(result),
         }
 
+    def _update_last_real_song_mbid(self, artist, title, mbid):
+        """MB-Retry hat die MBID nachgeliefert: gemerkten Song (Regel 6) mit MBID aktualisieren,
+        damit ein Wiederkehren nach Werbung/Timeout nicht das Ergebnis ohne MBID nutzt."""
+        last = self._last_real_song
+        if not last or not mbid:
+            return
+        result = list(last.get('result') or ())
+        if len(result) < 5:
+            return
+        norm = self._normalize_display_text
+        if (norm(result[0]), norm(result[1])) != (norm(artist), norm(title)) or result[4]:
+            return
+        result[4] = mbid
+        updated = dict(last)
+        updated['result'] = tuple(result)
+        self._last_real_song = updated  # atomar ersetzen (Retry-Thread)
+        log_debug(f"Gemerkter Song mit Retry-MBID aktualisiert: '{artist} - {title}' (MBID={mbid})")
+
     def _reuse_last_real_song(self, key):
         """Liefert das gespeicherte Ergebnis, wenn derselbe echte Song zurueckkommt."""
         last = self._last_real_song
@@ -2242,7 +2261,7 @@ class RadioMonitor(xbmc.Monitor):
         self._current_song_pair = key
         if mbid or not artist or not title:
             return
-        if not _notifier.musicbrainz_unavailable():
+        if not _notifier.musicbrainz_failed_since_mark():
             return  # Server hat geantwortet, nur kein sicherer Treffer: kein Retry
         if self._mb_retry_key == key:
             return
@@ -2275,6 +2294,7 @@ class RadioMonitor(xbmc.Monitor):
             if not self._mb_retry_still_current(key, generation):
                 log_debug(f"MB-Retry abgebrochen (Song/Stream gewechselt): '{artist} - {title}'")
                 return
+            _notifier.musicbrainz_failure_mark_reset()
             result = self._mb_query_recording_timed(title, artist, context=f'mb_retry:{context}')
             mb_artist, mb_title, mbid = result[1], result[2], result[3]
             if not self._mb_retry_still_current(key, generation):
@@ -2284,9 +2304,10 @@ class RadioMonitor(xbmc.Monitor):
                     and _mb_similarity(artist, mb_artist) >= _MB_LABEL_CORRECTION_MIN_SIM
                     and _mb_similarity(title, mb_title) >= _MB_LABEL_CORRECTION_MIN_SIM):
                 self.set_artist_trigger(artist, mbid)
+                self._update_last_real_song_mbid(artist, title, mbid)
                 log_info(f"MB-Retry erfolgreich nach {waited:.0f}s: '{artist} - {title}' (MBID={mbid})")
                 return
-            if not _notifier.musicbrainz_unavailable():
+            if not _notifier.musicbrainz_failed_since_mark():
                 log_debug(f"MB-Retry ohne sicheren Treffer, kein weiterer Versuch: '{artist} - {title}'")
                 return
         log_debug(f"MB-Retry aufgegeben (MusicBrainz weiter nicht erreichbar): '{artist} - {title}'")
@@ -4855,6 +4876,7 @@ class RadioMonitor(xbmc.Monitor):
                         album, album_date, mbid, first_release, duration_ms = '', '', '', '', 0
                         display_artist = artist
                         display_title = title
+                        _notifier.musicbrainz_failure_mark_reset()  # neuer Song: MB-Fehlermarke neu
                         if artist and title and self._is_pre_mb_song_pair((artist, title), station_name=station_name, source='api'):
                             mb_artist, mb_title, mb_album, mb_album_date, mbid, mb_first_release, uncertain, duration_ms = self._mb_identify_timed(
                                 artist,
@@ -5044,7 +5066,8 @@ class RadioMonitor(xbmc.Monitor):
 
                     log_info(f"MusicPlayer-Fallback: Artist='{mp_artist}', Title='{mp_title}'")
 
-                    # MusicBrainz-Lookup
+                    # MusicBrainz-Lookup (neuer Song: MB-Fehlermarke neu)
+                    _notifier.musicbrainz_failure_mark_reset()
                     _, mb_artist, mb_title, mbid, mb_album, mb_album_date, mb_first_release, duration_ms = \
                         self._mb_query_recording_timed(mp_title, mp_artist, context='musicplayer')
 
@@ -6250,6 +6273,7 @@ class RadioMonitor(xbmc.Monitor):
                                     'req_id': self._last_qf_request_id or '-',
                                 })
                             # Bei Trigger: MusicBrainz-Cache invalidieren
+                            _notifier.musicbrainz_failure_mark_reset()
                             try:
                                 _mb_cache.clear()
                                 log_debug(f"MB-Cache invalidiert wegen {trigger_reason}")

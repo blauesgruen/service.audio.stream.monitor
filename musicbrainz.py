@@ -1130,7 +1130,7 @@ def musicbrainz_query_artist_info(mbid):
                 and rel["artist"].get("name")
             )
         ]
-        band_members = ", ".join(member_names)
+        band_members = ", ".join(dict.fromkeys(member_names))
 
         log_info(
             f"Artist-Info für MBID={mbid}: "

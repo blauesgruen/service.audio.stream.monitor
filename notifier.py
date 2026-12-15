@@ -50,6 +50,8 @@ _last_popup_ts = {}
 _last_diagnostic = {}
 _mb_failure_streak = 0
 _mb_outage_reported = False
+# Seit der letzten Markierung (Songstart/Retry) ist eine MB-Anfrage mit 503/429/Timeout gescheitert
+_mb_server_failed_since_mark = False
 
 
 def configure(show_notifications=True):
@@ -150,7 +152,7 @@ def musicbrainz_result(ok, exc=None):
     Diagnose-Zeile beim ersten Fehler einer Serie, Popup nach
     MB_FAILURE_POPUP_THRESHOLD Fehlern in Folge, Entwarnung nach einem Ausfall.
     """
-    global _mb_failure_streak, _mb_outage_reported
+    global _mb_failure_streak, _mb_outage_reported, _mb_server_failed_since_mark
     with _lock:
         if ok:
             recovered = _mb_outage_reported
@@ -158,6 +160,8 @@ def musicbrainz_result(ok, exc=None):
             _mb_outage_reported = False
         else:
             _mb_failure_streak += 1
+            if classify_http_error(exc):
+                _mb_server_failed_since_mark = True
             streak = _mb_failure_streak
             reached = streak == MB_FAILURE_POPUP_THRESHOLD
             if reached:
@@ -178,6 +182,20 @@ def musicbrainz_unavailable():
     """True, wenn die letzte MusicBrainz-Suchanfrage am Server gescheitert ist (503/429/Timeout/Fehler)."""
     with _lock:
         return _mb_failure_streak > 0
+
+
+def musicbrainz_failure_mark_reset():
+    """Markierung 'Server-Fehler seit Songstart' zuruecksetzen (neuer Song / vor einem Retry)."""
+    global _mb_server_failed_since_mark
+    with _lock:
+        _mb_server_failed_since_mark = False
+
+
+def musicbrainz_failed_since_mark():
+    """True, wenn seit der Markierung eine MB-Anfrage am Server (503/429/Timeout) scheiterte.
+    Spaetere erfolgreiche Anfragen (z. B. anderer Suchpfad) heben das nicht auf."""
+    with _lock:
+        return _mb_server_failed_since_mark
 
 
 def qf_addon_missing():

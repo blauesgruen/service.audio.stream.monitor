@@ -22,8 +22,18 @@ NON_SONG_TEXT_KEYWORDS = (
     "nachrichten",
     "verbraucherinformation",
 )
+# Werbe-Jingles im Interpretenfeld ("Kurze Werbepause - Wirklich kurz"); bewusst eng gefasst
+AD_ARTIST_TEXT_PATTERN = re.compile(
+    r"\bwerbe(?:pause|block|unterbrechung|spot)|^werbung\b", re.IGNORECASE
+)
 PHONE_BLOCK_PATTERN = re.compile(r"\b(?:0\d{2,4}[\s\-]?\d{2,}[\s\-]?\d{1,})\b")
 NUMERIC_PAIR_PART_PATTERN = re.compile(r"^\d{3,}$")
+
+
+def is_ad_artist_text(artist):
+    """True, wenn der Interpret nach Werbung klingt (Domain oder Werbe-Jingle-Text)."""
+    value = str(artist or "").strip()
+    return bool(value and (_DOMAIN_ARTIST_RE.match(value) or AD_ARTIST_TEXT_PATTERN.search(value)))
 
 
 def normalize_station_compare_text(text):
@@ -102,6 +112,9 @@ def _normalize_candidate_pair_with_reason(artist, title, invalid_values=()):
     if _DOMAIN_ARTIST_RE.match(a):
         # Werbung/Hinweis ("o2online.de - ..."): kein Song
         return ("", ""), "domain_artist"
+    ad_match = AD_ARTIST_TEXT_PATTERN.search(a)
+    if ad_match:
+        return ("", ""), f"ad_text:'{ad_match.group(0).lower()}'"
     return (a, t), ""
 
 
