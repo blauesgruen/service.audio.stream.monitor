@@ -2,9 +2,6 @@
 *.ps1
 *.bat
 
-# Build output
-build/
-
 # Python cache
 __pycache__/
 *.pyc

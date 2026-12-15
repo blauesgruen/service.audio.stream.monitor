@@ -21,22 +21,60 @@ jobs:
       - name: Check if version changed
         id: get_version
         run: |
-          VERSION=$(grep -oP 'version="\K[^"]+' addon.xml | head -1)
-          PREVIOUS=$(git show HEAD~1:addon.xml 2>/dev/null | grep -oP 'version="\K[^"]+' | head -1 || echo "")
+          # Nur das <addon ...>-Element lesen; sonst trifft grep die XML-Deklaration (version="1.0")
+          VERSION=$(grep -oP '<addon[^>]*\sversion="\K[^"]+' addon.xml | head -1)
+          PREVIOUS=$(git show HEAD~1:addon.xml 2>/dev/null | grep -oP '<addon[^>]*\sversion="\K[^"]+' | head -1 || echo "")
+          if [ -z "$VERSION" ]; then
+            echo "Version in addon.xml nicht gefunden" >&2
+            exit 1
+          fi
           echo "version=$VERSION" >> $GITHUB_OUTPUT
           if [ "$VERSION" != "$PREVIOUS" ]; then
             echo "changed=true" >> $GITHUB_OUTPUT
           else
             echo "changed=false" >> $GITHUB_OUTPUT
           fi
+          echo "Version: $VERSION (vorher: ${PREVIOUS:-keine})"
 
       - name: Create ZIP
         if: steps.get_version.outputs.changed == 'true' || github.event_name == 'workflow_dispatch'
         run: |
-          mkdir -p build/service.audio.stream.monitor
-          rsync -av --exclude='.git' --exclude='.github' --exclude='.vscode' --exclude='.gitignore' --exclude='build' . build/service.audio.stream.monitor/
+          STAGE="$RUNNER_TEMP/zipstage"
+          rm -rf "$STAGE"
+          mkdir -p "$STAGE/service.audio.stream.monitor" build
+          # Nur Addon-Dateien: keine Punkt-Dateien/-Ordner, kein build, keine Entwickler-Dateien
+          rsync -a \
+            --exclude='.*' \
+            --exclude='/build' \
+            --exclude='/AGENTS.md' \
+            --exclude='/docs' \
+            --exclude='/asm_standalone_gui.py' \
+            ./ "$STAGE/service.audio.stream.monitor/"
+          ZIP="$GITHUB_WORKSPACE/build/service.audio.stream.monitor-${{ steps.get_version.outputs.version }}.zip"
+          rm -f "$ZIP"
+          (cd "$STAGE" && zip -r "$ZIP" service.audio.stream.monitor/)
+          unzip -l "$ZIP"
+
+      - name: Keep only the last 3 ZIPs in build/
+        if: steps.get_version.outputs.changed == 'true' || github.event_name == 'workflow_dispatch'
+        run: |
           cd build
-          zip -r ../service.audio.stream.monitor-${{ steps.get_version.outputs.version }}.zip service.audio.stream.monitor/
+          ls -1 service.audio.stream.monitor-*.zip | sort -V | head -n -3 | xargs -r rm -f --
+          ls -1 service.audio.stream.monitor-*.zip
+
+      - name: Commit build/ back to master
+        if: steps.get_version.outputs.changed == 'true' || github.event_name == 'workflow_dispatch'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A build
+          if git diff --cached --quiet; then
+            echo "build/ unveraendert, kein Commit"
+          else
+            git commit -m "build: Addon-ZIP ${{ steps.get_version.outputs.version }} [skip ci]"
+            git pull --rebase origin master
+            git push origin HEAD:master
+          fi
 
       - name: Create Release
         if: steps.get_version.outputs.changed == 'true' || github.event_name == 'workflow_dispatch'
@@ -44,7 +82,7 @@ jobs:
         with:
           tag_name: v${{ steps.get_version.outputs.version }}
           name: v${{ steps.get_version.outputs.version }}
-          files: service.audio.stream.monitor-${{ steps.get_version.outputs.version }}.zip
+          files: build/service.audio.stream.monitor-${{ steps.get_version.outputs.version }}.zip
           make_latest: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
