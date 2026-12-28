@@ -90,7 +90,7 @@ def parse_stream_title_complex(stream_title: str, station_name: str = None) -> T
             return artist, title, True, False
 
     # --- Trennzeichen-Erkennung ---
-    separators = [' - ', ' – ', ' — ', ' â€“ ', ' â€” ', ' | ', ': ']
+    separators = [' - ', ' – ', ' — ', ' | ', ': ']
     for sep in separators:
         if sep in stream_title:
             if sep == ' - ' and stream_title.count(' - ') > 1:
@@ -191,11 +191,11 @@ def get_artist_variants(artist: str) -> List[str]:
         add_v(camel)
 
     # 3. Apostroph-Normalisierung
-    apo_norm = artist.replace("'", "â€™")
+    apo_norm = artist.replace("'", "\u2019")
     if apo_norm != artist:
         add_v(apo_norm)
     
-    apo_rem = artist.replace("'", "").replace("â€™", "")
+    apo_rem = artist.replace("'", "").replace("\u2019", "")
     if apo_rem != artist:
         add_v(apo_rem)
 

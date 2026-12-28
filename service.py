@@ -68,6 +68,9 @@ from text_encoding import (
 from musicbrainz import (
     identify_artist_title_via_musicbrainz as _identify_artist_title_via_musicbrainz,
     musicbrainz_query_artist_info as _musicbrainz_query_artist_info,
+    musicbrainz_artist_info_failed as _musicbrainz_artist_info_failed,
+    musicbrainz_lineup_year as _musicbrainz_lineup_year,
+    musicbrainz_members_at as _musicbrainz_members_at,
     musicbrainz_query_recording as _musicbrainz_query_recording,
     mb_similarity as _mb_similarity,
     _mb_cache,
@@ -119,6 +122,9 @@ _DISPLAY_TEXT_KEYS = {
     _P.ICY_NOW,
     _P.BAND_FORM,
     _P.BAND_MEM,
+    _P.BAND_MEM_FORMER,
+    _P.BAND_MEM_AT_RELEASE,
+    _P.BAND_MEM_AT_RELEASE_YEAR,
     _P.QF_RESULT,
 }
 
@@ -1726,6 +1732,7 @@ class RadioMonitor(xbmc.Monitor):
         WINDOW.clearProperty(_P.FIRST_REL)
         WINDOW.clearProperty(_P.BAND_FORM)
         WINDOW.clearProperty(_P.BAND_MEM)
+        WINDOW.clearProperty(_P.BAND_MEM_FORMER)
         WINDOW.clearProperty(_P.GENRE)
         self._reset_song_timeout_state(clear_debug=True)
         self.song_end_detector.reset()
@@ -1849,6 +1856,7 @@ class RadioMonitor(xbmc.Monitor):
         WINDOW.clearProperty(_P.LOGO)
         WINDOW.clearProperty(_P.BAND_FORM)
         WINDOW.clearProperty(_P.BAND_MEM)
+        WINDOW.clearProperty(_P.BAND_MEM_FORMER)
         WINDOW.clearProperty(_P.AN_TRACE_ID)
         WINDOW.clearProperty(_P.AN_TRIGGER)
         WINDOW.clearProperty(_P.AN_WINNER_SOURCE)
@@ -2247,6 +2255,61 @@ class RadioMonitor(xbmc.Monitor):
             return None
         return last
 
+    def _apply_artist_info(self, mbid, still_current=None, force=False):
+        """
+        Kuenstlerdaten (BandFormed, Mitglieder, Genre) laden und setzen; leere Werte loeschen.
+        still_current: Pruefung fuer Hintergrund-Threads, vor dem Setzen erneut ausgewertet.
+        """
+        info = _musicbrainz_query_artist_info(mbid, force=force)
+        if still_current is not None and not still_current():
+            return
+        band_formed, band_members, mb_genre, band_former = info
+        for prop, value in ((_P.BAND_FORM, band_formed), (_P.BAND_MEM, band_members),
+                            (_P.BAND_MEM_FORMER, band_former)):
+            if value:
+                self.set_property_safe(prop, value)
+            else:
+                WINDOW.clearProperty(prop)
+        if mb_genre:
+            self.set_property_safe(_P.GENRE, mb_genre)
+        log_debug(f"Artist-Info gesetzt: Members='{band_members}', Former='{band_former}'")
+        self._sync_release_lineup()
+        if still_current is None and _musicbrainz_artist_info_failed(mbid):
+            threading.Thread(
+                target=self._artist_info_retry_worker,
+                args=(mbid, self.metadata_generation), daemon=True
+            ).start()
+
+    def _artist_info_retry_worker(self, mbid, generation):
+        """Gescheiterte Kuenstlerabfrage im laufenden Titel verzoegert wiederholen."""
+        def current():
+            return bool(not self.abortRequested() and self.is_playing
+                        and self.metadata_generation == generation
+                        and WINDOW.getProperty(_P.MBID) == mbid)
+        waited = 0.0
+        for delay in _MB_RETRY_DELAYS_S:
+            if self.waitForAbort(max(0.0, float(delay) - waited)) or not current():
+                return
+            waited = float(delay)
+            self._apply_artist_info(mbid, still_current=current, force=True)
+            if not _musicbrainz_artist_info_failed(mbid):
+                return
+
+    def _sync_release_lineup(self):
+        """Besetzung zum Erscheinungsjahr aus den aktuellen Properties ableiten (ohne Netz)."""
+        title = WINDOW.getProperty(_P.TITLE)
+        mbid = WINDOW.getProperty(_P.MBID)
+        year = members = ''
+        if title and mbid:
+            year = _musicbrainz_lineup_year(title, mbid, WINDOW.getProperty(_P.FIRST_REL))
+            members = _musicbrainz_members_at(mbid, year) if year else ''
+        for prop, value in ((_P.BAND_MEM_AT_RELEASE, members),
+                            (_P.BAND_MEM_AT_RELEASE_YEAR, year if members else '')):
+            if not value:
+                WINDOW.clearProperty(prop)
+            elif WINDOW.getProperty(prop) != value:
+                self.set_property_safe(prop, value)
+
     def _maybe_schedule_mb_retry(self, artist, title, mbid, context=''):
         """
         Fehlt die MBID, weil MusicBrainz am Server scheiterte (503/429/Timeout), wird die
@@ -2306,6 +2369,17 @@ class RadioMonitor(xbmc.Monitor):
                 self.set_artist_trigger(artist, mbid)
                 self._update_last_real_song_mbid(artist, title, mbid)
                 log_info(f"MB-Retry erfolgreich nach {waited:.0f}s: '{artist} - {title}' (MBID={mbid})")
+                for prop, value in ((_P.ALBUM, result[4]), (_P.ALBUM_DATE, result[5]),
+                                    (_P.FIRST_REL, result[6])):
+                    if value and not WINDOW.getProperty(prop):
+                        self.set_property_safe(prop, value)
+                if self.waitForAbort(1.0):  # MusicBrainz Rate-Limit
+                    return
+                still = lambda: self._mb_retry_still_current(key, generation)
+                if still():
+                    self._apply_artist_info(mbid, still_current=still)
+                    if _musicbrainz_artist_info_failed(mbid):
+                        self._artist_info_retry_worker(mbid, generation)
                 return
             if not _notifier.musicbrainz_failed_since_mark():
                 log_debug(f"MB-Retry ohne sicheren Treffer, kein weiterer Versuch: '{artist} - {title}'")
@@ -4952,20 +5026,11 @@ class RadioMonitor(xbmc.Monitor):
                             log_info(f"API Update: {display_artist} - {display_title}")
                             if mbid and display_artist:
                                 time.sleep(1)  # MusicBrainz Rate-Limit einhalten
-                                band_formed, band_members, mb_genre = _musicbrainz_query_artist_info(mbid)
-                                if band_formed:
-                                    self.set_property_safe(_P.BAND_FORM, band_formed)
-                                else:
-                                    WINDOW.clearProperty(_P.BAND_FORM)
-                                if band_members:
-                                    self.set_property_safe(_P.BAND_MEM, band_members)
-                                else:
-                                    WINDOW.clearProperty(_P.BAND_MEM)
-                                if mb_genre:
-                                    self.set_property_safe(_P.GENRE, mb_genre)
+                                self._apply_artist_info(mbid)
                             else:
                                 WINDOW.clearProperty(_P.BAND_FORM)
                                 WINDOW.clearProperty(_P.BAND_MEM)
+                                WINDOW.clearProperty(_P.BAND_MEM_FORMER)
 
                             # Logo sofort nach Artist setzen
                             self.set_logo_safe()
@@ -4983,6 +5048,7 @@ class RadioMonitor(xbmc.Monitor):
                             WINDOW.clearProperty(_P.FIRST_REL)
                             WINDOW.clearProperty(_P.BAND_FORM)
                             WINDOW.clearProperty(_P.BAND_MEM)
+                            WINDOW.clearProperty(_P.BAND_MEM_FORMER)
                             self.set_property_safe(_P.TITLE, title)
                             self.set_property_safe(_P.STREAM_TTL, title)
                             log_info(f"API Update: {title}")
@@ -5139,20 +5205,11 @@ class RadioMonitor(xbmc.Monitor):
 
                     if mbid and artist:
                         time.sleep(1)
-                        band_formed, band_members, mb_genre = _musicbrainz_query_artist_info(mbid)
-                        if band_formed:
-                            self.set_property_safe(_P.BAND_FORM, band_formed)
-                        else:
-                            WINDOW.clearProperty(_P.BAND_FORM)
-                        if band_members:
-                            self.set_property_safe(_P.BAND_MEM, band_members)
-                        else:
-                            WINDOW.clearProperty(_P.BAND_MEM)
-                        if mb_genre:
-                            self.set_property_safe(_P.GENRE, mb_genre)
+                        self._apply_artist_info(mbid)
                     else:
                         WINDOW.clearProperty(_P.BAND_FORM)
                         WINDOW.clearProperty(_P.BAND_MEM)
+                        WINDOW.clearProperty(_P.BAND_MEM_FORMER)
 
                     # Song-Timeout: Timer (neu) starten sobald ein Titel erkannt wurde.
                     self._start_song_timeout(
@@ -6404,6 +6461,7 @@ class RadioMonitor(xbmc.Monitor):
                                 WINDOW.clearProperty(_P.FIRST_REL)
                                 WINDOW.clearProperty(_P.BAND_FORM)
                                 WINDOW.clearProperty(_P.BAND_MEM)
+                                WINDOW.clearProperty(_P.BAND_MEM_FORMER)
                                 WINDOW.clearProperty(_P.GENRE)
                                 self._reset_song_timeout_state(clear_debug=True)  # kein gültiger Song → Timer deaktivieren
                                 self._emit_analysis_event(
@@ -6499,23 +6557,11 @@ class RadioMonitor(xbmc.Monitor):
                             # ein verlässlicher Indikator für einen validen Artist-Match.
                             if mbid and artist:
                                 time.sleep(1)  # MusicBrainz Rate-Limit einhalten
-                                band_formed, band_members, mb_genre = _musicbrainz_query_artist_info(mbid)
-                                if band_formed:
-                                    self.set_property_safe(_P.BAND_FORM, band_formed)
-                                    log_debug(f"BandFormed: {band_formed}")
-                                else:
-                                    WINDOW.clearProperty(_P.BAND_FORM)
-                                if band_members:
-                                    self.set_property_safe(_P.BAND_MEM, band_members)
-                                    log_debug(f"BandMembers: {band_members}")
-                                else:
-                                    WINDOW.clearProperty(_P.BAND_MEM)
-                                if mb_genre:
-                                    self.set_property_safe(_P.GENRE, mb_genre)
-                                    log_debug(f"Genre (MB): {mb_genre}")
+                                self._apply_artist_info(mbid)
                             else:
                                 WINDOW.clearProperty(_P.BAND_FORM)
                                 WINDOW.clearProperty(_P.BAND_MEM)
+                                WINDOW.clearProperty(_P.BAND_MEM_FORMER)
                             
                             # DEBUG: Zeige alle gesetzten Properties
                             log_debug("=== PROPERTIES GESETZT ===")
@@ -6531,6 +6577,7 @@ class RadioMonitor(xbmc.Monitor):
                             log_debug(f"RadioMonitor.FirstRelease = {WINDOW.getProperty(_P.FIRST_REL)}")
                             log_debug(f"RadioMonitor.BandFormed = {WINDOW.getProperty(_P.BAND_FORM)}")
                             log_debug(f"RadioMonitor.BandMembers = {WINDOW.getProperty(_P.BAND_MEM)}")
+                            log_debug(f"RadioMonitor.BandMembersFormer = {WINDOW.getProperty(_P.BAND_MEM_FORMER)}")
                             log_debug(f"RadioMonitor.StreamTitle = {WINDOW.getProperty(_P.STREAM_TTL)}")
                             log_debug(f"RadioMonitor.Genre = {WINDOW.getProperty(_P.GENRE)}")
                             log_debug(f"RadioMonitor.Logo = {WINDOW.getProperty(_P.LOGO)}")
@@ -6981,6 +7028,7 @@ class RadioMonitor(xbmc.Monitor):
         
         # Haupt-Loop
         while not self.abortRequested():
+            self._sync_release_lineup()
             # Alle 2 Sekunden überprüfen
             if self.waitForAbort(2):
                 break

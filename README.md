@@ -92,6 +92,9 @@ Das Service-Addon setzt folgende Properties, die in der Kodi-Skin verwendet werd
 | `RadioMonitor.Logo`             | URL zum Senderlogo | "https://cdn.radio.de/images/broadcasts/..." |
 | `RadioMonitor.BandFormed`       | Gründungsjahr (nur bei Bands) | "1995" |
 | `RadioMonitor.BandMembers`      | Aktuelle Mitglieder (nur bei Bands) | "Chad Kroeger, Mike Kroeger, Ryan Peake, Daniel Adair" |
+| `RadioMonitor.BandMembersFormer` | Ehemalige Mitglieder, längste Zugehörigkeit zuerst (nur bei Bands) | "John Deacon, Freddie Mercury, Barry Mitchell" |
+| `RadioMonitor.BandMembersAtRelease` | Besetzung im Erscheinungsjahr des Titels (nur bei Bands und sicherem Jahr, sonst leer) | "Brian May, Roger Taylor, Freddie Mercury, John Deacon" |
+| `RadioMonitor.BandMembersAtReleaseYear` | Jahr dieser Besetzung | "1975" |
 | `RadioMonitor.MBDurationMs`     | Von MusicBrainz ermittelte Songdauer in Millisekunden | "175000" |
 | `RadioMonitor.MBDurationS`      | Von MusicBrainz ermittelte Songdauer in Sekunden | "175" |
 | `RadioMonitor.TimeoutTotal`     | Aktueller gesetzter Timeout in Sekunden | "160" |

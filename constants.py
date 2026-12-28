@@ -91,6 +91,7 @@ MB_WORK_CONTEXT_RATE_LIMIT_S = 1.0
 MB_MIN_REQUEST_INTERVAL_S = 1.1
 # Verzoegerte MB-Wiederholung im laufenden Song nach 503/429/Timeout (Sekunden nach dem Fehlschlag)
 MB_RETRY_DELAYS_S = (15.0, 30.0)
+MB_ARTIST_INFO_FAIL_TTL_S = 180.0  # fehlgeschlagene Kuenstlerabfrage nur kurz merken
 
 # Song-Timeout: Wie lange Properties nach dem letzten Titelwechsel behalten werden.
 # Wenn MB eine Songlaenge liefert, wird SONG_TIMEOUT_EARLY_CLEAR_S abgezogen.
@@ -199,6 +200,9 @@ class PropertyNames:
     LOGO       = 'RadioMonitor.Logo'
     BAND_FORM  = 'RadioMonitor.BandFormed'
     BAND_MEM   = 'RadioMonitor.BandMembers'
+    BAND_MEM_FORMER = 'RadioMonitor.BandMembersFormer'
+    BAND_MEM_AT_RELEASE = 'RadioMonitor.BandMembersAtRelease'
+    BAND_MEM_AT_RELEASE_YEAR = 'RadioMonitor.BandMembersAtReleaseYear'
     MB_DUR_MS  = 'RadioMonitor.MBDurationMs'
     MB_DUR_S   = 'RadioMonitor.MBDurationS'
     TMO_TOTAL  = 'RadioMonitor.TimeoutTotal'

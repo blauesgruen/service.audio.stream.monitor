@@ -10,7 +10,7 @@ from difflib import SequenceMatcher
 
 from constants import (
     MUSICBRAINZ_API_URL, MUSICBRAINZ_ARTIST_URL, MUSICBRAINZ_HEADERS,
-    MB_SONG_CACHE_TTL,
+    MB_SONG_CACHE_TTL, MB_ARTIST_INFO_FAIL_TTL_S,
     MB_WORK_CONTEXT_ENABLED, MB_WORK_CONTEXT_MAX_SECONDS,
     MB_WORK_CONTEXT_MAX_PAGES, MB_WORK_CONTEXT_MAX_DETAIL_LOOKUPS,
     MB_WORK_CONTEXT_RATE_LIMIT_S,
@@ -30,6 +30,9 @@ from metadata import clean_title_part as _clean_title_part, get_artist_variants 
 # (gilt fuer alle Threads und auch fuer Retries).
 _mb_client = APIClient(headers=MUSICBRAINZ_HEADERS, retry_count=3, min_interval_s=MB_MIN_REQUEST_INTERVAL_S)
 _mb_cache = MusicBrainzCache(ttl=MB_SONG_CACHE_TTL)
+_artist_periods = {}          # MBID -> [(name, beginnjahr, endjahr, ended)], nur Bands
+_artist_info_failed = {}      # MBID -> Zeitpunkt, bis zu dem der Fehler gilt
+_original_years = {}          # (MBID, Titelkern) -> fruehestes offizielles Studio-Release
 _artist_info_cache = {}       # Artist-Info Cache (in-memory, kein TTL)
 _ARTIST_INFO_CACHE_MAX = 200  # maximale Eintraege; aelteste werden bei Ueberschreitung entfernt
 
@@ -40,6 +43,7 @@ def _artist_cache_set(mbid, value):
         # Ersten (aeltesten) Eintrag entfernen
         oldest = next(iter(_artist_info_cache))
         del _artist_info_cache[oldest]
+        _artist_periods.pop(oldest, None)
     _artist_info_cache[mbid] = value
 
 
@@ -715,6 +719,8 @@ def _musicbrainz_query_recording(title_part, artist_part):
                 mb_title  = rec.get("title", "")
                 mb_artist = _musicbrainz_extract_artist(rec)
                 mb_mbid   = accepted_mbid
+                _remember_original_year(
+                    title_part, accepted_mbid, rec, int(data.get("count") or 0) <= len(recordings))
                 rec_mbid  = rec.get("id", "")
                 releases  = rec.get("releases", [])
                 frd       = rec.get("first-release-date") or ""
@@ -841,6 +847,8 @@ def _musicbrainz_query_title_only(title_part, artist_hints=None):
             mb_title = rec.get("title", "")
             mb_artist = _musicbrainz_extract_artist(rec)
             mb_mbid   = accepted_mbid
+            _remember_original_year(
+                title_part, accepted_mbid, rec, int(data.get("count") or 0) <= len(recordings))
             rec_mbid  = rec.get("id", "")
             releases  = rec.get("releases", [])
             frd       = rec.get("first-release-date") or ""
@@ -1075,27 +1083,135 @@ def musicbrainz_query_recording(title_part, artist_part):
     return _musicbrainz_query_recording(title_part, artist_part)
 
 
-def musicbrainz_query_artist_info(mbid):
+def _partial_date_years(value):
+    """'1971-02' -> 1971.08; None wenn kein Jahr vorhanden ist."""
+    parts = str(value or "").split("-")
+    if not parts[0].isdigit():
+        return None
+    month = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 1
+    return int(parts[0]) + (month - 1) / 12.0
+
+
+def _former_members(relations, current_names):
+    """Ehemalige Mitglieder, laengste Zugehoerigkeit zuerst; ohne Jahresangaben ans Ende."""
+    years = {}
+    for rel in relations:
+        if not (
+            isinstance(rel, dict)
+            and rel.get("type") == "member of band"
+            and rel.get("direction") == "backward"
+            and rel.get("ended", False)
+            and isinstance(rel.get("artist"), dict)
+        ):
+            continue
+        name = rel["artist"].get("name")
+        if not name or name in current_names:
+            continue
+        begin = _partial_date_years(rel.get("begin"))
+        end = _partial_date_years(rel.get("end"))
+        years.setdefault(name, None)
+        if begin is not None and end is not None:
+            years[name] = (years[name] or 0.0) + max(0.0, end - begin)
+    return sorted(years, key=lambda n: -1.0 if years[n] is None else years[n], reverse=True)
+
+
+def _remember_original_year(title_part, artist_mbid, recording, complete):
+    """Fruehestes offizielles Studio-Release aus den ohnehin geladenen Treffern (ohne Live/Compilation)."""
+    if not artist_mbid:
+        return
+    key = (artist_mbid, _mb_fold(_mb_title_core(title_part)))
+    for release in recording.get("releases", []) or []:
+        group = release.get("release-group") or {}
+        year = _mb_year(release.get("date"))
+        if (year and release.get("status") == "Official"
+                and group.get("primary-type") in ("Album", "Single", "EP")
+                and not group.get("secondary-types")):
+            if len(_original_years) >= 2000:
+                _original_years.clear()
+            old_year, old_complete = _original_years.get(key, (9999, False))
+            _original_years[key] = (min(int(year), old_year), complete or old_complete)
+
+
+def musicbrainz_lineup_year(title, artist_mbid, first_release):
+    """
+    Jahr fuer die Besetzung oder '' wenn unsicher. Ohne Netzzugriff.
+    Sicher: FirstRelease und fruehestes Studio-Release liegen hoechstens 1 Jahr auseinander,
+    oder die Trefferliste war vollstaendig und FirstRelease nennt nur eine Neuauflage.
+    """
+    entry = _original_years.get((artist_mbid, _mb_fold(_mb_title_core(title))))
+    first = _mb_year(first_release)
+    if not entry or not first:
+        return ''
+    original, complete = entry
+    if abs(int(first) - original) <= 1:
+        return str(min(int(first), original))
+    if complete and int(first) > original:
+        return str(original)
+    return ''
+
+
+def musicbrainz_members_at(artist_mbid, year):
+    """Besetzung im Jahr `year`, kommagetrennt; '' wenn nicht sicher bestimmbar. Ohne Netzzugriff."""
+    periods = _artist_periods.get(artist_mbid)
+    if not periods or not str(year).isdigit():
+        return ''
+    year = int(year)
+    names = []
+    for name, begin, end, ended in periods:
+        if begin is not None and begin > year:
+            continue
+        if end is not None and end < year:
+            continue
+        if begin is None or (ended and end is None):
+            return ''                  # koennte dazugehoeren oder nicht
+        if name not in names:
+            names.append(name)
+    return ", ".join(names)
+
+
+def _member_periods(relations):
+    periods = []
+    for rel in relations:
+        if (isinstance(rel, dict) and rel.get("type") == "member of band"
+                and rel.get("direction") == "backward" and isinstance(rel.get("artist"), dict)
+                and rel["artist"].get("name")):
+            begin, end = _mb_year(rel.get("begin")), _mb_year(rel.get("end"))
+            periods.append((rel["artist"]["name"], int(begin) if begin else None,
+                            int(end) if end else None, bool(rel.get("ended"))))
+    periods.sort(key=lambda p: p[1] if p[1] is not None else 9999)
+    return periods
+
+
+def musicbrainz_artist_info_failed(mbid):
+    """True, solange die letzte Kuenstlerabfrage dieser MBID gescheitert ist."""
+    return _artist_info_failed.get(mbid, 0) > time.time()
+
+
+def musicbrainz_query_artist_info(mbid, force=False):
     """
     PUBLIC API: Holt Gründungsjahr, Bandmitglieder und Genre für eine Artist-MBID.
 
     Nutzt einen In-Memory-Cache damit pro Song-Wechsel beim selben Künstler
     kein erneuter API-Call erfolgt.
 
-    Rückgabe: (band_formed, band_members, genre) - alle Strings, können leer sein
+    Rückgabe: (band_formed, band_members, genre, former_members) - alle Strings, können leer sein
     """
     if not mbid:
-        return '', '', ''
+        return '', '', '', ''
 
     if mbid in _artist_info_cache:
         log_debug(f"Artist-Info Cache-Treffer für MBID={mbid}")
         return _artist_info_cache[mbid]
+
+    if not force and musicbrainz_artist_info_failed(mbid):
+        return '', '', '', ''
 
     url = f"{MUSICBRAINZ_ARTIST_URL}{mbid}"
     params = {"inc": "artist-rels+genres", "fmt": "json"}
 
     try:
         data = _mb_client.get(url, params=params).json()
+        _artist_info_failed.pop(mbid, None)
 
         # Genre: nach Vote-Count sortiert, Top-Genre verwenden
         genres = data.get("genres", [])
@@ -1107,7 +1223,7 @@ def musicbrainz_query_artist_info(mbid):
 
         # Gründungsjahr und Mitglieder nur für Bands (Groups)
         if data.get("type") != "Group":
-            result = ('', '', genre)
+            result = ('', '', genre, '')
             _artist_cache_set(mbid, result)
             return result
 
@@ -1131,21 +1247,24 @@ def musicbrainz_query_artist_info(mbid):
             )
         ]
         band_members = ", ".join(dict.fromkeys(member_names))
+        former_members = ", ".join(_former_members(relations, member_names))
+        _artist_periods[mbid] = _member_periods(relations)
 
         log_info(
             f"Artist-Info für MBID={mbid}: "
-            f"BandFormed='{band_formed}', Members='{band_members}', Genre='{genre}'"
+            f"BandFormed='{band_formed}', Members='{band_members}', "
+            f"Former='{former_members}', Genre='{genre}'"
         )
 
-        result = (band_formed, band_members, genre)
+        result = (band_formed, band_members, genre, former_members)
         _artist_cache_set(mbid, result)
         return result
 
     except Exception as e:
         log_warning(f"Fehler beim Artist-Info Lookup (MBID={mbid}): {e}")
-        # Negativen Cache-Eintrag setzen um Wiederholungs-Requests zu vermeiden
-        _artist_cache_set(mbid, ('', '', ''))
-        return '', '', ''
+        # Fehler nur kurz merken, damit ein 503 die Band nicht dauerhaft leer laesst
+        _artist_info_failed[mbid] = time.time() + MB_ARTIST_INFO_FAIL_TTL_S
+        return '', '', '', ''
 
 
 __all__ = [

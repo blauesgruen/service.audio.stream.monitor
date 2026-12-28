@@ -1,3 +1,14 @@
+v1.1.28 (2026-12-28)
+- Neu: RadioMonitor.BandMembersAtRelease und BandMembersAtReleaseYear (Besetzung im Erscheinungsjahr). Leer, wenn das Jahr oder die Zeitraeume nicht sicher sind. Keine zusaetzliche MusicBrainz-Anfrage.
+- Behoben: Nach erfolgreichem MB-Retry wurden Kuenstlerdaten, Album und FirstRelease nicht gesetzt.
+- Behoben: Eine gescheiterte Kuenstlerabfrage wird nur 3 Minuten gemerkt und im laufenden Titel wiederholt.
+- Behoben: Falsch kodiertes Apostroph in den MusicBrainz-Suchvarianten.
+
+v1.1.27 (2026-12-27)
+- Neu: RadioMonitor.BandMembersFormer listet ehemalige Bandmitglieder, sortiert nach Dauer der Zugehoerigkeit (laengste zuerst). Keine zusaetzliche MusicBrainz-Anfrage.
+- Damit fehlen verstorbene oder ausgeschiedene Mitglieder nicht mehr (z. B. Freddie Mercury bei Queen); aufgeloeste Bands bleiben nicht mehr leer.
+- Unveraendert: RadioMonitor.BandMembers zeigt weiter die aktuellen Mitglieder.
+
 v1.1.26 (2026-12-15)
 - Fix: MB-Retry wird jetzt auch geplant, wenn nur eine von mehreren MusicBrainz-Anfragen eines Songs an 503/429/Timeout scheitert (vorher hob eine spaetere fehlerfreie Anfrage den Fehler auf, der Retry startete nie).
 - Fix: Findet der MB-Retry die MBID, wird sie auch im gemerkten Song gespeichert; kommt der Song nach Werbung zurueck, wird das Ergebnis mit MBID wiederverwendet.
